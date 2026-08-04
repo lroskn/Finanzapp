@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Finanzen{% endblock %}</title>
+  <style>
+    /* Bewusst inline und ohne Framework: eine Datei weniger, die ausgeliefert
+       werden muss, und nichts, was im LXC kaputtgehen kann. */
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1a1a1a;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --neg: #b91c1c;
+      --pos: #15803d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #16181d;
+        --fg: #e8e8ea;
+        --muted: #9ca3af;
+        --line: #2c2f36;
+        --neg: #f87171;
+        --pos: #4ade80;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2rem 1rem;
+      background: var(--bg);
+      color: var(--fg);
+      font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    main { max-width: 60rem; margin: 0 auto; }
+    h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+    .sub { color: var(--muted); font-size: .875rem; margin: 0 0 1.5rem; }
+    .scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { padding: .55rem .6rem; text-align: left; border-bottom: 1px solid var(--line); }
+    th { font-weight: 600; color: var(--muted); font-size: .78rem;
+         text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+    td.amount, th.amount { text-align: right; white-space: nowrap;
+         font-variant-numeric: tabular-nums; }
+    td.date { white-space: nowrap; color: var(--muted); }
+    .neg { color: var(--neg); }
+    .pos { color: var(--pos); }
+    .tag { display: inline-block; padding: .1rem .4rem; border: 1px solid var(--line);
+           border-radius: 4px; font-size: .75rem; color: var(--muted); }
+    .empty { padding: 3rem 0; text-align: center; color: var(--muted); }
+    footer { margin-top: 2rem; color: var(--muted); font-size: .8rem; }
+  </style>
+</head>
+<body>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

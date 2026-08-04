@@ -3,15 +3,26 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Request, Response, status
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
 
 from app.api.deps import SessionDep
+from app.money import format_cents
+from app.services import expenses as expense_service
 
 log = logging.getLogger(__name__)
 
+TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+templates.env.filters["cents"] = format_cents
+
 router = APIRouter(tags=["public"])
+
+INDEX_LIMIT = 50
 
 
 @router.get("/health", summary="Liveness inklusive DB-Ping")
@@ -29,3 +40,18 @@ async def health(session: SessionDep, response: Response) -> dict[str, str]:
         return {"status": "degraded", "database": "unreachable"}
 
     return {"status": "ok", "database": "ok"}
+
+
+@router.get(
+    "/",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    summary="Übersicht der letzten Buchungen",
+)
+async def index(request: Request, session: SessionDep) -> HTMLResponse:
+    transactions = await expense_service.recent_expenses(session, limit=INDEX_LIMIT)
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={"transactions": transactions},
+    )

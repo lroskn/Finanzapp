@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}Letzte Buchungen{% endblock %}
+
+{% block content %}
+  <h1>Letzte Buchungen</h1>
+  <p class="sub">
+    {% if transactions %}
+      Die {{ transactions|length }} neuesten Einträge, nach Buchungsdatum sortiert.
+    {% else %}
+      Noch nichts erfasst.
+    {% endif %}
+  </p>
+
+  {% if transactions %}
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Datum</th>
+            <th>Händler</th>
+            <th>Kategorie</th>
+            <th>Zahlart</th>
+            <th>Quelle</th>
+            <th class="amount">Betrag</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in transactions %}
+            <tr>
+              {# booked_at ist UTC; Anzeige ist Sache des Templates, nicht der Datenschicht. #}
+              <td class="date">{{ t.booked_at.strftime("%d.%m.%Y %H:%M") }}</td>
+              <td>{{ t.merchant or "—" }}</td>
+              <td>{{ t.category or "—" }}</td>
+              <td>{{ t.payment_method or "—" }}</td>
+              <td><span class="tag">{{ t.source }}</span></td>
+              <td class="amount {{ 'neg' if t.amount_cents < 0 else 'pos' }}">
+                {{ t.amount_cents | cents(t.currency) }}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty">Buchungen anlegen über <code>POST /api/expenses</code>.</p>
+  {% endif %}
+
+  <footer>Zeiten in UTC · Beträge in Cent gespeichert</footer>
+{% endblock %}
