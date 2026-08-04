@@ -1,0 +1,35 @@
+# Prod-Overlay.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Die override.yml wird durch die expliziten -f NICHT geladen — kein Reload,
+# kein Bind-Mount, kein DB-Port nach außen.
+
+services:
+  db:
+    restart: unless-stopped
+
+  api:
+    image: finance-api:latest
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    ports:
+      # An 0.0.0.0 gebunden: der Zugriff läuft über Tailscale, das die
+      # eigentliche Zugriffskontrolle stellt. Auf dem LXC gehört davor eine
+      # Firewall, die den Port nur auf tailscale0 zulässt.
+      - "0.0.0.0:8000:8000"
+    healthcheck:
+      # Kein curl im slim-Image, deshalb urllib. /health macht einen echten
+      # DB-Ping und liefert bei Problemen 503 — urlopen wirft dann und der
+      # Check schlägt fehl, genau wie gewünscht.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s

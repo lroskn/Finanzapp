@@ -1,0 +1,29 @@
+# Dev-Overlay. Wird von "docker compose up" automatisch dazugemischt.
+# In Prod ausdrücklich nicht geladen — siehe Kopf von docker-compose.yml.
+
+services:
+  db:
+    ports:
+      # Nur lokal, für psql/GUI vom Host aus.
+      - "127.0.0.1:5432:5432"
+
+  api:
+    build:
+      target: dev
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --reload
+    volumes:
+      # Code live aus dem Arbeitsverzeichnis. Das venv liegt unter /opt/venv
+      # und wird davon nicht verdeckt.
+      - ./:/app
+      - receipts:/data/receipts
+    ports:
+      # Bewusst an 127.0.0.1 gebunden: im Dev-Betrieb hat der Port nichts
+      # im Tailnet zu suchen.
+      - "127.0.0.1:8000:8000"
