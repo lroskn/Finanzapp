@@ -4,7 +4,8 @@
 services:
   db:
     ports:
-      # Nur lokal, für psql/GUI vom Host aus.
+      # Bewusst NICHT über BIND_ADDR steuerbar: die Datenbank hat im Netz
+      # nichts zu suchen, auch nicht im eigenen LAN.
       - "127.0.0.1:5432:5432"
 
   api:
@@ -24,6 +25,7 @@ services:
       - ./:/app
       - receipts:/data/receipts
     ports:
-      # Bewusst an 127.0.0.1 gebunden: im Dev-Betrieb hat der Port nichts
-      # im Tailnet zu suchen.
-      - "127.0.0.1:8000:8000"
+      # Default 127.0.0.1: im Dev-Betrieb bleibt der Port lokal.
+      # BIND_ADDR=0.0.0.0 in .env öffnet ihn fürs LAN — dort erreicht ihn
+      # dann auch der Tailscale-Subnet-Router auf Proxmox-Ebene.
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"

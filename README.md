@@ -348,8 +348,25 @@ verarbeiteter Beleg darf nicht verschwinden, nur weil neuere dazukamen.
 ### Dev
 
 `docker-compose.override.yml` wird von `docker compose` automatisch
-dazugemischt: Code als Bind-Mount, `uvicorn --reload`, Port nur auf
-`127.0.0.1:8000`, Postgres auf `127.0.0.1:5432`.
+dazugemischt: Code als Bind-Mount, `uvicorn --reload`, Postgres auf
+`127.0.0.1:5432`.
+
+Die Bind-Adresse des API-Ports steuert `BIND_ADDR` (Default `127.0.0.1`):
+
+```bash
+BIND_ADDR=0.0.0.0    # in .env — macht den Port im LAN erreichbar
+docker compose up -d
+```
+
+Das ist der Weg, wenn Tailscale nicht im LXC selbst, sondern als
+Subnet-Router auf Proxmox-Ebene läuft: das Tailnet erreicht den LXC dann über
+seine LAN-IP, und dafür muss der Port an `0.0.0.0` hängen.
+
+> **`/` und `/health` brauchen keinen Token.** Mit `BIND_ADDR=0.0.0.0` kann
+> jeder im LAN die vollständige Buchungsliste lesen — nicht nur das Tailnet.
+> Wer das nicht will, beschränkt den Port per Firewall auf das
+> Subnet-Router-Interface oder legt die Startseite hinter den Token.
+> Der Postgres-Port bleibt in jedem Fall auf `127.0.0.1`.
 
 ```bash
 docker compose up -d
