@@ -1,0 +1,117 @@
+"""Belegupload: Hashen, Deduplizieren, Ablegen."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import mimetypes
+from pathlib import Path
+
+from fastapi import UploadFile
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings
+from app.db.base import utcnow
+from app.models.attachment import OCR_PENDING, Attachment
+
+log = logging.getLogger(__name__)
+
+_CHUNK = 1024 * 1024
+
+# Nur zur Bestimmung der Dateiendung. Alles andere landet als .bin — der
+# tatsächliche Typ steht ohnehin in mime_type.
+_EXTENSION_FALLBACK = ".bin"
+
+
+async def _hash_and_buffer(upload: UploadFile) -> tuple[str, bytes]:
+    """Liest den Upload einmal, gibt sha256 und Inhalt zurück."""
+    digest = hashlib.sha256()
+    chunks: list[bytes] = []
+
+    await upload.seek(0)
+    while chunk := await upload.read(_CHUNK):
+        digest.update(chunk)
+        chunks.append(chunk)
+
+    return digest.hexdigest(), b"".join(chunks)
+
+
+def _extension_for(upload: UploadFile) -> str:
+    """Endung aus dem Dateinamen, sonst aus dem MIME-Typ, sonst .bin."""
+    if upload.filename:
+        suffix = Path(upload.filename).suffix.lower()
+        # Endungen wie ".jpeg" sind fein, ".php.jpg" oder Pfadanteile nicht —
+        # der Dateiname kommt vom Client und geht in einen Pfad.
+        if suffix and suffix.isascii() and suffix[1:].isalnum() and len(suffix) <= 6:
+            return suffix
+
+    if upload.content_type:
+        guessed = mimetypes.guess_extension(upload.content_type)
+        if guessed:
+            return guessed
+
+    return _EXTENSION_FALLBACK
+
+
+def storage_path(settings: Settings, sha256: str, extension: str) -> Path:
+    """<DATA_DIR>/receipts/YYYY/MM/<sha256>.<ext>
+
+    Der Hash ist der Dateiname: identischer Inhalt ergibt identischen Pfad,
+    ein Doppelupload kann also nichts überschreiben, was nicht ohnehin
+    byte-gleich wäre.
+    """
+    now = utcnow()
+    return settings.receipts_dir / f"{now:%Y}" / f"{now:%m}" / f"{sha256}{extension}"
+
+
+async def find_by_sha256(session: AsyncSession, sha256: str) -> Attachment | None:
+    return await session.scalar(select(Attachment).where(Attachment.sha256 == sha256))
+
+
+async def store_upload(
+    session: AsyncSession,
+    upload: UploadFile,
+    settings: Settings,
+) -> tuple[Attachment, bool]:
+    """Legt einen Beleg ab.
+
+    Gibt ``(attachment, is_duplicate)`` zurück. Bei einem bekannten sha256
+    wird weder eine Datei geschrieben noch eine Zeile angelegt — der
+    vorhandene Datensatz kommt unverändert zurück.
+    """
+    sha256, content = await _hash_and_buffer(upload)
+
+    existing = await find_by_sha256(session, sha256)
+    if existing is not None:
+        log.info("Beleg %s… ist bereits bekannt (%s)", sha256[:12], existing.id)
+        return existing, True
+
+    path = storage_path(settings, sha256, _extension_for(upload))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+    attachment = Attachment(
+        file_path=str(path),
+        sha256=sha256,
+        mime_type=upload.content_type,
+        ocr_status=OCR_PENDING,
+    )
+    session.add(attachment)
+
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Zwei gleichzeitige Uploads derselben Datei. Der Unique-Constraint
+        # auf sha256 hat gewonnen; die Datei auf der Platte ist byte-gleich
+        # und bleibt einfach liegen.
+        await session.rollback()
+        duplicate = await find_by_sha256(session, sha256)
+        if duplicate is None:
+            raise
+        log.info("Wettlauf beim Upload von %s…, gebe %s zurück", sha256[:12], duplicate.id)
+        return duplicate, True
+
+    await session.refresh(attachment)
+    return attachment, False
