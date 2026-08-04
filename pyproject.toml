@@ -34,6 +34,10 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+# Nicht ins Arbeitsverzeichnis schreiben: im Dev-Container ist /app ein
+# Bind-Mount, der dem Host-Benutzer gehört und für den Container-User
+# (uid 1000) nicht schreibbar sein muss.
+cache_dir = "/tmp/pytest_cache"
 
 [tool.ruff]
 line-length = 100
