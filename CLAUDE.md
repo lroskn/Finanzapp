@@ -42,8 +42,10 @@ langfristig auswertbar bleiben.
 ### Zeit
 
 - Alle Zeitstempel sind `TIMESTAMPTZ`, timezone-aware, in **UTC** gespeichert.
-- Naive Datetimes werden an der API-Grenze abgelehnt bzw. als UTC interpretiert
-  (siehe Schema-Validator), aber niemals blind durchgereicht.
+- Naive Datetimes werden an der API-Grenze als UTC interpretiert und sofort
+  konvertiert (`app/schemas/common.py:as_utc`), nie blind durchgereicht. Ein
+  naives Datum in der DB sähe korrekt aus und wäre je nach Serverzeitzone um
+  Stunden daneben — der teuerste Fehler in diesem Datenmodell.
 - `datetime.now(timezone.utc)`, nie `datetime.utcnow()` (das ist naiv).
 - Anzeige/Formatierung ist Sache des Templates, nicht der Datenschicht.
 
