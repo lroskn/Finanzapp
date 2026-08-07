@@ -51,9 +51,186 @@
            border-radius: 4px; font-size: .75rem; color: var(--muted); }
     .empty { padding: 3rem 0; text-align: center; color: var(--muted); }
     footer { margin-top: 2rem; color: var(--muted); font-size: .8rem; }
+
+    nav { display: flex; gap: 1rem; margin-bottom: 1.5rem; font-size: .875rem; }
+    nav a { color: var(--muted); text-decoration: none; }
+    nav a.active { color: var(--fg); font-weight: 600; }
+
+    /* Formulare. 16px auf den Feldern ist Absicht: darunter zoomt iOS Safari
+       beim Fokus in das Feld hinein und die Seite steht schief. */
+    fieldset { border: 1px solid var(--line); border-radius: 8px;
+               padding: 1rem; margin: 0 0 1.25rem; }
+    legend { padding: 0 .4rem; font-size: .78rem; color: var(--muted);
+             text-transform: uppercase; letter-spacing: .04em; }
+    label { display: block; margin-bottom: .8rem; font-size: .8rem; color: var(--muted); }
+    input, select, textarea {
+      display: block; width: 100%; margin-top: .25rem; padding: .55rem .6rem;
+      font: inherit; font-size: 16px; color: var(--fg); background: var(--bg);
+      border: 1px solid var(--line); border-radius: 6px;
+    }
+    textarea { resize: vertical; min-height: 3rem; }
+    .row { display: flex; gap: .75rem; }
+    .row > * { flex: 1; min-width: 0; }
+    button {
+      font: inherit; font-size: 1rem; font-weight: 600; padding: .7rem 1rem;
+      width: 100%; color: var(--bg); background: var(--fg);
+      border: 0; border-radius: 6px; cursor: pointer;
+    }
+    button:disabled { opacity: .5; cursor: default; }
+    .seg { display: flex; gap: 0; margin-bottom: .8rem; }
+    .seg button {
+      width: auto; flex: 1; font-weight: 500; background: var(--bg);
+      color: var(--muted); border: 1px solid var(--line); border-radius: 0;
+    }
+    .seg button:first-child { border-radius: 6px 0 0 6px; }
+    .seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+    .seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg);
+                                       border-color: var(--fg); }
+    .msg { margin-top: 1rem; padding: .6rem .7rem; border-radius: 6px;
+           font-size: .875rem; border: 1px solid var(--line); }
+    .msg.ok  { color: var(--pos); border-color: var(--pos); }
+    .msg.err { color: var(--neg); border-color: var(--neg); }
+    .hint { font-size: .8rem; color: var(--muted); margin: .25rem 0 0; }
+
+    /* Prüfseite: Bild und Positionstabelle nebeneinander, ab schmal untereinander. */
+    .split { display: grid; grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
+             gap: 1.5rem; align-items: start; }
+    @media (max-width: 52rem) { .split { grid-template-columns: minmax(0, 1fr); } }
+    .beleg { position: sticky; top: 1rem; border: 1px solid var(--line);
+             border-radius: 8px; padding: .5rem; background: var(--bg); }
+    .beleg img { width: 100%; display: block; border-radius: 4px; cursor: zoom-in; }
+    .beleg img.zoom { cursor: zoom-out; max-width: none; width: auto; }
+    .beleg .frame { max-height: 34rem; overflow: auto; }
+
+    /* Kompakte Tabelleneingabe: die Felder tragen den Rahmen der Zelle, nicht
+       ihren eigenen — sonst wird das Raster unruhig. */
+    table.items td { padding: .2rem .25rem; vertical-align: top; }
+    table.items input, table.items select {
+      margin-top: 0; padding: .4rem .45rem; font-size: .875rem; border-radius: 4px;
+    }
+    table.items input.num { text-align: right; font-variant-numeric: tabular-nums; }
+    table.items td.tight { width: 1%; white-space: nowrap; }
+    .icon-btn { width: auto; padding: .35rem .5rem; background: none;
+                color: var(--muted); border: 1px solid var(--line); font-weight: 400; }
+    .icon-btn:hover { color: var(--neg); border-color: var(--neg); }
+    .chips { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .3rem; }
+    .chip { font: inherit; font-size: .75rem; font-weight: 400; width: auto;
+            padding: .15rem .45rem; border-radius: 999px; cursor: pointer;
+            color: var(--muted); background: none; border: 1px dashed var(--line); }
+    .chip:hover { color: var(--fg); border-style: solid; }
+    .chip.exact { border-style: solid; border-color: var(--pos); color: var(--pos); }
+    .totals { display: flex; justify-content: space-between; gap: 1rem;
+              padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 6px;
+              font-variant-numeric: tabular-nums; font-size: .9rem; margin: .75rem 0; }
+    .totals.off { border-color: var(--neg); color: var(--neg); }
+    .totals.ok { border-color: var(--pos); color: var(--pos); }
+    .toolbar { display: flex; gap: .5rem; flex-wrap: wrap; margin: .5rem 0 1rem; }
+    .toolbar button { width: auto; font-size: .8rem; font-weight: 500; padding: .4rem .7rem;
+                      background: none; color: var(--fg); border: 1px solid var(--line); }
+    .queue a { color: inherit; text-decoration: none; }
+    .queue tr:hover td { background: color-mix(in srgb, var(--fg) 4%, transparent); }
   </style>
 </head>
 <body>
-  <main>{% block content %}{% endblock %}</main>
+  <main>
+    <nav>
+      <a href="/" {% if page == "index" %}class="active"{% endif %}>Buchungen</a>
+      <a href="/neu" {% if page == "neu" %}class="active"{% endif %}>Erfassen</a>
+      <a href="/pruefen" {% if page == "pruefen" %}class="active"{% endif %}>Prüfen</a>
+    </nav>
+    {% block content %}{% endblock %}
+  </main>
+
+  <script>
+  /* Geteilte Helfer für alle Seiten, die gegen /api/* sprechen.
+     erfassen.html hat historisch eine eigene Kopie und bleibt vorerst so —
+     die Seite läuft, und ein Umbau ohne Tests wäre Risiko ohne Gegenwert. */
+  window.App = (() => {
+    "use strict";
+
+    const TOKEN_KEY = "finance_token";
+    let token = localStorage.getItem(TOKEN_KEY) || "";
+
+    const hasToken = () => Boolean(token);
+    const setToken = (value) => {
+      token = value.trim();
+      if (token) localStorage.setItem(TOKEN_KEY, token);
+      return Boolean(token);
+    };
+    const forgetToken = () => {
+      localStorage.removeItem(TOKEN_KEY);
+      token = "";
+    };
+
+    /* Euro-Eingabe → Cent-Integer, ohne float. 19,99 ist als float nicht
+       19,99, und diese Ungenauigkeit soll die API gar nicht erst erreichen.
+       Vorzeichen wird bewusst nicht mitgelesen — das setzt der Aufrufer. */
+    function eurosToCents(raw) {
+      const s = String(raw).trim().replace(/\s|\./g, "").replace(",", ".");
+      if (!/^\d+(\.\d+)?$/.test(s)) {
+        throw new Error("Betrag nicht lesbar — z. B. 19,99");
+      }
+      const [whole, frac = ""] = s.split(".");
+      let cents = BigInt(whole) * 100n + BigInt((frac + "00").slice(0, 2));
+      // Dritte Nachkommastelle kaufmännisch aufrunden, wie app/money.py.
+      if (Number(frac[2]) >= 5) cents += 1n;
+      if (cents > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error("Betrag ist unrealistisch groß");
+      }
+      return Number(cents);
+    }
+
+    function formatCents(cents, currency = "EUR") {
+      const sign = cents < 0 ? "-" : "";
+      const abs = Math.abs(cents);
+      const whole = String(Math.floor(abs / 100)).replace(
+        /\B(?=(\d{3})+(?!\d))/g, ".");
+      return `${sign}${whole},${String(abs % 100).padStart(2, "0")} ${currency}`;
+    }
+
+    // Cent → "19,99" für Eingabefelder, ohne Währung und ohne Tausenderpunkt.
+    const centsToInput = (cents) =>
+      `${Math.floor(Math.abs(cents) / 100)},` +
+      String(Math.abs(cents) % 100).padStart(2, "0");
+
+    function show(el, text, ok) {
+      el.textContent = text;
+      el.className = `msg ${ok ? "ok" : "err"}`;
+      el.hidden = false;
+    }
+
+    async function describeError(res) {
+      if (res.status === 401) {
+        forgetToken();
+        return "Token abgelehnt (401). Bitte neu eingeben.";
+      }
+      let detail = "";
+      try {
+        const body = await res.json();
+        detail = typeof body.detail === "string"
+          ? body.detail
+          : JSON.stringify(body.detail ?? body);
+      } catch {
+        detail = await res.text();
+      }
+      return `Fehler ${res.status}: ${detail}`;
+    }
+
+    /* Einziger Weg zur API. Hängt den Token an; JSON-Bodies werden serialisiert,
+       FormData bleibt unangetastet (den Multipart-Boundary macht der Browser). */
+    function api(url, { json, ...opts } = {}) {
+      const headers = { "Authorization": `Bearer ${token}`, ...(opts.headers || {}) };
+      if (json !== undefined) {
+        headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(json);
+      }
+      return fetch(url, { ...opts, headers });
+    }
+
+    return { TOKEN_KEY, hasToken, setToken, forgetToken, api,
+             eurosToCents, formatCents, centsToInput, show, describeError };
+  })();
+  </script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

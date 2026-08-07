@@ -1,0 +1,592 @@
+{
+  "engine": "tesseract",
+  "hits": 30,
+  "total": 50,
+  "rate": 0.6,
+  "hits_best_possible": 30,
+  "hits_at_0deg": 30,
+  "name_ratio_at_0deg": 0.567,
+  "mean_name_ratio": 0.567,
+  "first_call_ms": 1526.5,
+  "median_ms_per_call": 1624.2,
+  "harness_wait_s": 0.0,
+  "wall_s": 52.4,
+  "receipts": [
+    {
+      "sha256": "183eea1bc525c62dd37b7d8aa4e08bad1c0aa128629cafa7c15f0017eb468e90",
+      "merchant": "REWE",
+      "image": "183eea1bc525c62dd37b7d8aa4e08bad1c0aa128629cafa7c15f0017eb468e90.jpeg",
+      "chosen_deg": 0,
+      "chosen_conf": 0.3111,
+      "best_possible_deg": 0,
+      "hits": 2,
+      "hits_best_possible": 2,
+      "total": 9,
+      "mean_name_ratio": 0.4,
+      "words": 209,
+      "ms_per_rotation": {
+        "0": 1526.5,
+        "90": 2291.8,
+        "180": 1337.7,
+        "270": 2465.7
+      },
+      "conf_per_rotation": {
+        "0": 0.3111,
+        "90": 0.2453,
+        "180": 0.1729,
+        "270": 0.2507
+      },
+      "hits_per_rotation": {
+        "0": 2,
+        "90": 0,
+        "180": 0,
+        "270": 0
+      },
+      "name_ratio_per_rotation": {
+        "0": 0.4,
+        "90": 0.0,
+        "180": 0.0,
+        "270": 0.0
+      },
+      "lines": [
+        {
+          "erwartet": "ANANAS GOLD",
+          "cent": 332,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "BADEJUNGE SCHB.",
+          "cent": 269,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "WELTM.CHIABROET.",
+          "cent": 468,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "O.-SAFT O. FFL",
+          "cent": 259,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "PFAND 0,25 EURO",
+          "cent": 25,
+          "gefunden": "PFANDED, 25 EURD V rme 0,25 AR",
+          "ratio": 0.6
+        },
+        {
+          "erwartet": "JA! JOGHURT 1,5",
+          "cent": 79,
+          "gefunden": "sat um. Wim > 0,79B",
+          "ratio": 0.2
+        },
+        {
+          "erwartet": "KIRSCH GRUETZE",
+          "cent": 299,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "BANANE",
+          "cent": 269,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "PFAND 0,25 EURO",
+          "cent": 25,
+          "gefunden": null,
+          "ratio": 0.0
+        }
+      ]
+    },
+    {
+      "sha256": "1f10cc488dbbbcedd75998ba6ca9d9c128b9b52a62232298159baabd7ef18743",
+      "merchant": "Lidl",
+      "image": "1f10cc488dbbbcedd75998ba6ca9d9c128b9b52a62232298159baabd7ef18743.jpg",
+      "chosen_deg": 0,
+      "chosen_conf": 0.6454,
+      "best_possible_deg": 0,
+      "hits": 7,
+      "hits_best_possible": 7,
+      "total": 10,
+      "mean_name_ratio": 0.512,
+      "words": 87,
+      "ms_per_rotation": {
+        "0": 627.7,
+        "90": 798.1,
+        "180": 777.0,
+        "270": 768.2
+      },
+      "conf_per_rotation": {
+        "0": 0.6454,
+        "90": 0.1885,
+        "180": 0.1796,
+        "270": 0.2075
+      },
+      "hits_per_rotation": {
+        "0": 7,
+        "90": 0,
+        "180": 0,
+        "270": 0
+      },
+      "name_ratio_per_rotation": {
+        "0": 0.512,
+        "90": 0.0,
+        "180": 0.0,
+        "270": 0.0
+      },
+      "lines": [
+        {
+          "erwartet": "Bio Ingwer",
+          "cent": 117,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "Gemüsezwiebeln",
+          "cent": 219,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "Strauchtomaten",
+          "cent": 139,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "Große Bauer Himbeere",
+          "cent": 44,
+          "gefunden": "Barillapesto Hisbeere 0,44 4",
+          "ratio": 0.5
+        },
+        {
+          "erwartet": "BarillaPesto Bas.&Pe",
+          "cent": 199,
+          "gefunden": "Barilla Bas.&Pe 1,99 A",
+          "ratio": 0.811
+        },
+        {
+          "erwartet": "Barilla Fusilli",
+          "cent": 229,
+          "gefunden": "Eier Fusil]i 2,29 A",
+          "ratio": 0.552
+        },
+        {
+          "erwartet": "Eier a. BW Freiland.",
+          "cent": 189,
+          "gefunden": "a. BW Freiland. 1,89 A",
+          "ratio": 0.778
+        },
+        {
+          "erwartet": "Zuckerwaffeln Milch.",
+          "cent": 249,
+          "gefunden": "Vol lkornbrötche 2,49 A",
+          "ratio": 0.211
+        },
+        {
+          "erwartet": "Vollkornbrötche",
+          "cent": 98,
+          "gefunden": "Lachsfilet 0,49 x 2 0,98 A",
+          "ratio": 0.25
+        },
+        {
+          "erwartet": "Lachsfilet mit Haut",
+          "cent": 599,
+          "gefunden": "wit Haut 5,99 4",
+          "ratio": 0.483
+        }
+      ]
+    },
+    {
+      "sha256": "3a764f3fbd600ecf193ac95865947e62c3b4f512241779a401092eedf7d17015",
+      "merchant": "FIVE GUYS",
+      "image": "3a764f3fbd600ecf193ac95865947e62c3b4f512241779a401092eedf7d17015.jpeg",
+      "chosen_deg": 0,
+      "chosen_conf": 0.4751,
+      "best_possible_deg": 0,
+      "hits": 3,
+      "hits_best_possible": 3,
+      "total": 4,
+      "mean_name_ratio": 0.651,
+      "words": 265,
+      "ms_per_rotation": {
+        "0": 2682.3,
+        "90": 2433.8,
+        "180": 1734.4,
+        "270": 2633.6
+      },
+      "conf_per_rotation": {
+        "0": 0.4751,
+        "90": 0.2246,
+        "180": 0.2055,
+        "270": 0.2512
+      },
+      "hits_per_rotation": {
+        "0": 3,
+        "90": 0,
+        "180": 0,
+        "270": 0
+      },
+      "name_ratio_per_rotation": {
+        "0": 0.651,
+        "90": 0.0,
+        "180": 0.0,
+        "270": 0.0
+      },
+      "lines": [
+        {
+          "erwartet": "1x Large Cajun Fries",
+          "cent": 795,
+          "gefunden": "INr 1x Large Cajun Fries 7,95€ ————",
+          "ratio": 0.784
+        },
+        {
+          "erwartet": "1x Bacon Cheeseburger",
+          "cent": 1350,
+          "gefunden": "hr 1x Bacon Cheeseburger 13,50€ =",
+          "ratio": 0.857
+        },
+        {
+          "erwartet": "1x Bacon Cheeseburger",
+          "cent": 1350,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "1x Regular Drink (free refill)",
+          "cent": 445,
+          "gefunden": "wer Einweg-cup Soda2 ogeı | 4,45€ se m",
+          "ratio": 0.312
+        }
+      ]
+    },
+    {
+      "sha256": "5995d7cd08fde7cd3874aa25f1b93c40a274b727f656f3c3c4573c16dd0b8b01",
+      "merchant": "EDEKA",
+      "image": "5995d7cd08fde7cd3874aa25f1b93c40a274b727f656f3c3c4573c16dd0b8b01.jpg",
+      "chosen_deg": 0,
+      "chosen_conf": 0.4705,
+      "best_possible_deg": 0,
+      "hits": 4,
+      "hits_best_possible": 4,
+      "total": 5,
+      "mean_name_ratio": 0.643,
+      "words": 134,
+      "ms_per_rotation": {
+        "0": 1542.0,
+        "90": 1602.6,
+        "180": 1052.8,
+        "270": 1645.8
+      },
+      "conf_per_rotation": {
+        "0": 0.4705,
+        "90": 0.2611,
+        "180": 0.1272,
+        "270": 0.2785
+      },
+      "hits_per_rotation": {
+        "0": 4,
+        "90": 0,
+        "180": 0,
+        "270": 0
+      },
+      "name_ratio_per_rotation": {
+        "0": 0.643,
+        "90": 0.0,
+        "180": 0.0,
+        "270": 0.0
+      },
+      "lines": [
+        {
+          "erwartet": "G7 SPEISEEIS",
+          "cent": 449,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "PRIME BL.RASP.0,5L",
+          "cent": 199,
+          "gefunden": "4 EPRIMESBIERASP NS 1,99 B",
+          "ratio": 0.513
+        },
+        {
+          "erwartet": "PFAND",
+          "cent": 25,
+          "gefunden": "N. u PFAND 0,25%*B",
+          "ratio": 0.526
+        },
+        {
+          "erwartet": "MUEHL.SCHINKEN",
+          "cent": 249,
+          "gefunden": "e \" MUEHL.SCHENKEN 2,49 A =",
+          "ratio": 0.722
+        },
+        {
+          "erwartet": "E.SCHOKO MUFFIN",
+          "cent": 249,
+          "gefunden": "E £.SCHOKO MUFFIN 2,49 a ae",
+          "ratio": 0.811
+        }
+      ]
+    },
+    {
+      "sha256": "acb809826f80e9f9c5c59edb5e511073fcb10f03788f3b0017902fa92997ea65",
+      "merchant": "EDEKA",
+      "image": "acb809826f80e9f9c5c59edb5e511073fcb10f03788f3b0017902fa92997ea65.jpg",
+      "chosen_deg": 0,
+      "chosen_conf": 0.3865,
+      "best_possible_deg": 0,
+      "hits": 5,
+      "hits_best_possible": 5,
+      "total": 8,
+      "mean_name_ratio": 0.391,
+      "words": 186,
+      "ms_per_rotation": {
+        "0": 1096.6,
+        "90": 2129.8,
+        "180": 1208.3,
+        "270": 2186.5
+      },
+      "conf_per_rotation": {
+        "0": 0.3865,
+        "90": 0.2581,
+        "180": 0.1622,
+        "270": 0.2434
+      },
+      "hits_per_rotation": {
+        "0": 5,
+        "90": 0,
+        "180": 0,
+        "270": 0
+      },
+      "name_ratio_per_rotation": {
+        "0": 0.391,
+        "90": 0.0,
+        "180": 0.0,
+        "270": 0.0
+      },
+      "lines": [
+        {
+          "erwartet": "POWERADE M. 0,5L",
+          "cent": 99,
+          "gefunden": "2 ARE. M. 0,51 be 0,99 BU",
+          "ratio": 0.323
+        },
+        {
+          "erwartet": "PFAND",
+          "cent": 25,
+          "gefunden": "m Es DE Er 0,25+B",
+          "ratio": 0.111
+        },
+        {
+          "erwartet": "TRUE FR.TR.V.0,75L",
+          "cent": 449,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "ARLA SKYR",
+          "cent": 199,
+          "gefunden": "__ ar Ä u LA {x a 3 ar 3 ; 1,99 A",
+          "ratio": 0.343
+        },
+        {
+          "erwartet": "G&G WELTMEIST.0,45 € x 2",
+          "cent": 90,
+          "gefunden": "Dar ws NELWWERST \\ 0, 2 0,90%",
+          "ratio": 0.449
+        },
+        {
+          "erwartet": "BIO TEEK.COLD&FRE.",
+          "cent": 299,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "TEEK.FRIC EISTEE",
+          "cent": 299,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "Rabattcoupon (exter",
+          "cent": 140,
+          "gefunden": "Ranattcodien (exter, € 1,40",
+          "ratio": 0.732
+        }
+      ]
+    },
+    {
+      "sha256": "dbf7aa2ad668b254a4e6eacdc041f7eb8f62ce2e5daa9b8cd1a4370afa3d1833",
+      "merchant": "Netto",
+      "image": "dbf7aa2ad668b254a4e6eacdc041f7eb8f62ce2e5daa9b8cd1a4370afa3d1833.jpg",
+      "chosen_deg": 0,
+      "chosen_conf": 0.3555,
+      "best_possible_deg": 0,
+      "hits": 5,
+      "hits_best_possible": 5,
+      "total": 8,
+      "mean_name_ratio": 0.581,
+      "words": 405,
+      "ms_per_rotation": {
+        "0": 1936.9,
+        "90": 4834.3,
+        "180": 1986.4,
+        "270": 3916.5
+      },
+      "conf_per_rotation": {
+        "0": 0.3555,
+        "90": 0.2176,
+        "180": 0.187,
+        "270": 0.2325
+      },
+      "hits_per_rotation": {
+        "0": 5,
+        "90": 0,
+        "180": 0,
+        "270": 0
+      },
+      "name_ratio_per_rotation": {
+        "0": 0.581,
+        "90": 0.0,
+        "180": 0.0,
+        "270": 0.0
+      },
+      "lines": [
+        {
+          "erwartet": "M&Ms sort. 220g",
+          "cent": 349,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "Rabatt 30%",
+          "cent": 105,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "GL Skyr Frucht sort.500g",
+          "cent": 169,
+          "gefunden": "NN ee kyr Frucht sort.5009 1.69 B -",
+          "ratio": 0.769
+        },
+        {
+          "erwartet": "VL Eier BW FH H&H 6ST M-L",
+          "cent": 189,
+          "gefunden": "AAN ANN AR UL Eier Bu FH hal ost NL 1.89 B",
+          "ratio": 0.581
+        },
+        {
+          "erwartet": "Naturalis Still 6x1,5L PK",
+          "cent": 174,
+          "gefunden": "LAK, NN Naturalis Stil] Bxl,5L. PK 1.74 A EIER",
+          "ratio": 0.636
+        },
+        {
+          "erwartet": "Leergut 1.50 EUR EW",
+          "cent": 150,
+          "gefunden": "EUREN Leergut 1,50 EUREU 1,50 NER",
+          "ratio": 0.619
+        },
+        {
+          "erwartet": "Bio Hackfleisch gemischt 400g",
+          "cent": 479,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "EW-Leergut 19%",
+          "cent": 25,
+          "gefunden": "EN al SNRAN A r-isersut 198500 -0,25 A NT IE LEERE",
+          "ratio": 0.3
+        }
+      ]
+    },
+    {
+      "sha256": "f53279c98512d75c3a374987f3f3953252df3bb0a9dcf1d83a8cde5844817011",
+      "merchant": "EDEKA",
+      "image": "f53279c98512d75c3a374987f3f3953252df3bb0a9dcf1d83a8cde5844817011.jpg",
+      "chosen_deg": 0,
+      "chosen_conf": 0.5729,
+      "best_possible_deg": 0,
+      "hits": 4,
+      "hits_best_possible": 4,
+      "total": 6,
+      "mean_name_ratio": 0.793,
+      "words": 112,
+      "ms_per_rotation": {
+        "0": 754.3,
+        "90": 1567.9,
+        "180": 883.7,
+        "270": 1665.3
+      },
+      "conf_per_rotation": {
+        "0": 0.5729,
+        "90": 0.2724,
+        "180": 0.1545,
+        "270": 0.2854
+      },
+      "hits_per_rotation": {
+        "0": 4,
+        "90": 0,
+        "180": 0,
+        "270": 0
+      },
+      "name_ratio_per_rotation": {
+        "0": 0.793,
+        "90": 0.0,
+        "180": 0.0,
+        "270": 0.0
+      },
+      "lines": [
+        {
+          "erwartet": "MUELLER FROOP",
+          "cent": 39,
+          "gefunden": "MUELLER FROOP 0,39 AW",
+          "ratio": 0.897
+        },
+        {
+          "erwartet": "MUELLER FROOP",
+          "cent": 39,
+          "gefunden": "MUELLER FROOP “ 0,39 Au",
+          "ratio": 0.839
+        },
+        {
+          "erwartet": "MUELLER FROOP",
+          "cent": 39,
+          "gefunden": "MUEL .FROUP 0,39 MU",
+          "ratio": 0.667
+        },
+        {
+          "erwartet": "MUEL.FROOP",
+          "cent": 39,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "VITREX 6X1,5L",
+          "cent": 414,
+          "gefunden": null,
+          "ratio": 0.0
+        },
+        {
+          "erwartet": "PFAND",
+          "cent": 150,
+          "gefunden": "PFAND 1,50#B",
+          "ratio": 0.769
+        }
+      ]
+    }
+  ],
+  "image_size_mb": 392.0,
+  "ram_peak_mb": 84.1,
+  "cold_start_s": 2.1
+}

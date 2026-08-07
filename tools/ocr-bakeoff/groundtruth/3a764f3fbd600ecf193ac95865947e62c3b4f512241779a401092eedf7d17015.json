@@ -1,0 +1,23 @@
+{
+  "sha256": "3a764f3fbd600ecf193ac95865947e62c3b4f512241779a401092eedf7d17015",
+  "merchant": "FIVE GUYS",
+  "photo": {
+    "rotation_deg": 90,
+    "notes": "Bon liegt quer, leicht schief. Graue Wasserzeichen-Logos (FSC, PAP 22) hinter dem Text, Durchdruck der Rueckseite sichtbar, sehr kontrastarm."
+  },
+  "total_cents": 3940,
+  "lines": [
+    { "raw_name": "1x Large Cajun Fries", "price_cents": 795 },
+    { "raw_name": "1x Bacon Cheeseburger", "price_cents": 1350 },
+    { "raw_name": "1x Bacon Cheeseburger", "price_cents": 1350 },
+    { "raw_name": "1x Regular Drink (free refill)", "price_cents": 445 }
+  ],
+  "unpriced_rows": [
+    "Einweg-Cup Fries",
+    "Broetchen", "Salat", "Tomaten", "Gewuerzgurken", "Gegrillte Zwiebeln",
+    "Gegrillte Champignons", "Ketchup", "Senf", "Mayo",
+    "Broetchen", "Salat", "Tomaten", "Gewuerzgurken", "Gegrillte Zwiebeln",
+    "Gegrillte Champignons", "Ketchup", "Senf", "BBQ Sauce",
+    "Einweg-cup Soda"
+  ]
+}

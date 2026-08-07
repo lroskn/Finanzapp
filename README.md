@@ -16,6 +16,7 @@ Konventionen und Architekturentscheidungen stehen in [CLAUDE.md](CLAUDE.md).
 - [Schnellstart](#schnellstart)
 - [Konfiguration](#konfiguration)
 - [API](#api)
+- [Weboberfläche](#weboberfläche)
 - [Belege und OCR](#belege-und-ocr)
 - [Beleg-Retention](#beleg-retention)
 - [Betrieb](#betrieb)
@@ -116,6 +117,10 @@ HTML-Liste der letzten 50 Buchungen, nach Buchungsdatum absteigend.
 ```bash
 curl -s $BASE/
 ```
+
+### `GET /neu`
+
+Formular für Buchung und Belegupload — siehe [Weboberfläche](#weboberfläche).
 
 ### `POST /api/expenses`
 
@@ -300,6 +305,56 @@ eine Fehlkonfiguration ist kein Auth-Problem und soll nicht als `401` getarnt
 stundenlang gesucht werden.
 
 ---
+
+## Weboberfläche
+
+Zwei Seiten, beide ohne Token erreichbar:
+
+| Seite  | Zweck                                            |
+| ------ | ------------------------------------------------ |
+| `/`    | Die letzten 50 Buchungen, read-only              |
+| `/neu` | Buchung anlegen und Belegbilder hochladen        |
+
+`/neu` ist ein **Client der eigenen API**, kein zweiter Schreibweg. Die Seite
+liefert nur das Formular; abgeschickt wird per `fetch` gegen `/api/expenses`
+bzw. `/api/receipts` mit `Authorization: Bearer …`.
+
+Beim ersten Aufruf fragt die Seite nach dem Token und legt ihn im
+`localStorage` des Browsers ab. Ein `401` löscht ihn wieder und blendet das
+Feld erneut ein. Der Server kennt den `localStorage` nicht und liefert den
+Token nie im HTML aus — die offene Seite allein kann also nichts schreiben.
+
+Details, die im Formular stecken:
+
+- **Euro rein, Cent raus.** Die Eingabe wird per String-Arithmetik in einen
+  Cent-Integer umgerechnet, kaufmännisch gerundet — ohne `float`, damit
+  dieselbe Ungenauigkeit gar nicht erst entsteht, die `app/money.py`
+  serverseitig vermeidet. Ausgabe/Einnahme setzt das Vorzeichen.
+- **Idempotency-Key pro Formular.** Wird beim Absenden erzeugt und erst nach
+  Erfolg erneuert. Ein Doppeltipp oder ein Retry nach abgerissener
+  Mobilfunkverbindung legt damit keine zweite Buchung an; die Antwort ist
+  dann `200` statt `201` und die Seite meldet „war schon angelegt".
+- **Zeitpunkt ist Ortszeit.** Das `datetime-local`-Feld hat keine Zone; die
+  Seite rechnet vor dem Absenden nach UTC um, statt einen naiven Wert zu
+  schicken, den die API als UTC lesen würde.
+- **`crypto.randomUUID()` wird nicht benutzt** — die gibt es nur im Secure
+  Context, und die App läuft über `http://` im Tailnet. Die UUID entsteht aus
+  `crypto.getRandomValues`.
+
+### Auf dem iPhone
+
+`/neu` in Safari öffnen, Teilen → „Zum Home-Bildschirm". Die Seite ist
+mobil-first: die Eingabefelder stehen auf 16 px, damit iOS beim Fokus nicht
+hineinzoomt, und der Datei-Dialog kommt ohne `capture`-Attribut, sodass Kamera,
+Fotomediathek und Dateien zur Auswahl stehen.
+
+> Die Kamera liefert standardmäßig **HEIC**. Der Upload nimmt das an —
+> es gibt keine MIME-Prüfung —, für späteres OCR ist JPEG die bessere Wahl:
+> *Einstellungen → Kamera → Formate → Maximale Kompatibilität*.
+
+Kurzbefehle bleiben parallel möglich und sind für „Beleg aus dem Teilen-Sheet"
+weiterhin der bequemere Weg: `POST` auf `/api/receipts`, Anfragetext **Formular**,
+Feld `file` vom Typ **Datei**.
 
 ## Belege und OCR
 

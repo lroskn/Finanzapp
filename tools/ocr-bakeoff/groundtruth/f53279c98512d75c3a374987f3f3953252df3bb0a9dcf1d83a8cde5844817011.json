@@ -1,0 +1,18 @@
+{
+  "sha256": "f53279c98512d75c3a374987f3f3953252df3bb0a9dcf1d83a8cde5844817011",
+  "merchant": "EDEKA",
+  "photo": {
+    "rotation_deg": 90,
+    "notes": "Bon liegt quer, leichte Wellung, Fremdobjekt (Dose) im Bild, dunkler Untergrund."
+  },
+  "total_cents": 720,
+  "lines": [
+    { "raw_name": "MUELLER FROOP", "price_cents": 39 },
+    { "raw_name": "MUELLER FROOP", "price_cents": 39 },
+    { "raw_name": "MUELLER FROOP", "price_cents": 39 },
+    { "raw_name": "MUEL.FROOP", "price_cents": 39 },
+    { "raw_name": "VITREX 6X1,5L", "price_cents": 414 },
+    { "raw_name": "PFAND", "price_cents": 150 }
+  ],
+  "unpriced_rows": []
+}

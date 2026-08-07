@@ -1,0 +1,49 @@
+{
+  "sha256": "dbf7aa2ad668b254a4e6eacdc041f7eb8f62ce2e5daa9b8cd1a4370afa3d1833",
+  "merchant": "Netto",
+  "photo": {
+    "rotation_deg": 90,
+    "notes": "Auf dunklem Holz, diagonale Knickfalte, maessiger Kontrast. Druckt Vorzeichen mit."
+  },
+  "total_cents": 1640,
+  "lines": [
+    {
+      "raw_name": "M&Ms sort. 220g",
+      "price_cents": 349
+    },
+    {
+      "raw_name": "Rabatt 30%",
+      "price_cents": 105,
+      "gutschrift": true,
+      "gedruckt_negativ": true
+    },
+    {
+      "raw_name": "GL Skyr Frucht sort.500g",
+      "price_cents": 169
+    },
+    {
+      "raw_name": "VL Eier BW FH H&H 6ST M-L",
+      "price_cents": 189
+    },
+    {
+      "raw_name": "Naturalis Still 6x1,5L PK",
+      "price_cents": 174
+    },
+    {
+      "raw_name": "Leergut 1.50 EUR EW",
+      "price_cents": 150
+    },
+    {
+      "raw_name": "Bio Hackfleisch gemischt 400g",
+      "price_cents": 479
+    },
+    {
+      "raw_name": "EW-Leergut 19%",
+      "price_cents": 25,
+      "gutschrift": true,
+      "gedruckt_negativ": true
+    }
+  ],
+  "unpriced_rows": [],
+  "pruefung": "Vorzeichenbehaftet gerechnet = 13,80 = gedruckte SUMME."
+}

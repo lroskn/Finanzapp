@@ -56,3 +56,19 @@ async def test_startseite_ist_offen(client: AsyncClient) -> None:
     response = await client.get("/")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
+
+
+async def test_erfassungsseite_ist_offen(client: AsyncClient) -> None:
+    response = await client.get("/neu")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+
+
+async def test_erfassungsseite_enthaelt_keinen_token(client: AsyncClient) -> None:
+    """Das Formular ist offen, der Token darf trotzdem nicht mitgeliefert werden.
+
+    Die Seite ist ein Client der API — den Token bringt der Browser mit, der
+    Server backt ihn nirgends ins HTML.
+    """
+    response = await client.get("/neu")
+    assert API_TOKEN not in response.text

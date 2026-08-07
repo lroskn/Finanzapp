@@ -9,6 +9,21 @@ services:
   db:
     restart: unless-stopped
 
+  ocr:
+    image: finance-ocr:latest
+    build:
+      context: ./ocr
+    restart: unless-stopped
+    # Die Grenze soll den Dienst im Zweifel selbst umkippen lassen, statt
+    # Postgres mit in den Swap zu ziehen — der LXC hat 5 GB.
+    #
+    # 2g stand hier zuerst, gemessen an drei Bons mit 1,45 GB Spitze. Über
+    # sieben Bons waren es dann 1,96 GB, also praktisch am Limit: der Dienst
+    # wäre irgendwann mitten in einem Beleg gestorben. Torch gibt Speicher nach
+    # einem großen Bild nicht sofort zurück, die Spitze wächst also mit der Zahl
+    # der Bilder pro Prozesslaufzeit und nicht mit dem einzelnen Bild.
+    mem_limit: 3g
+
   api:
     image: finance-api:latest
     build:

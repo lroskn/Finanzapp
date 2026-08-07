@@ -18,7 +18,7 @@ from app.schemas.expense import ExpenseCreate, LineItemIn
 log = logging.getLogger(__name__)
 
 
-def _build_line_item(item: LineItemIn, position: int) -> LineItem:
+def build_line_item(item: LineItemIn, position: int) -> LineItem:
     total = item.total_cents
     if total is None and item.qty is not None and item.unit_price_cents is not None:
         # Kaufmännisch runden, nicht Banker's — siehe app/money.py.
@@ -26,6 +26,7 @@ def _build_line_item(item: LineItemIn, position: int) -> LineItem:
 
     return LineItem(
         name=item.name,
+        category=item.category,
         qty=item.qty,
         unit_price_cents=item.unit_price_cents,
         total_cents=total,
@@ -71,7 +72,7 @@ async def create_expense(
         note=payload.note,
         source=SOURCE_MANUAL,
         external_id=idempotency_key,
-        line_items=[_build_line_item(item, i) for i, item in enumerate(payload.line_items)],
+        line_items=[build_line_item(item, i) for i, item in enumerate(payload.line_items)],
     )
     session.add(transaction)
 

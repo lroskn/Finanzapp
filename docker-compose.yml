@@ -24,6 +24,32 @@ services:
       retries: 5
       start_period: 10s
 
+  # OCR läuft als eigener Dienst, nicht im API-Prozess: das Image wiegt mit
+  # Torch rund 2,5 GB und lädt beim Start ~8 s Modelle. Beides gehört nicht in
+  # ein Image, das bei jeder Codeänderung neu gebaut wird.
+  #
+  # Kein Port nach außen — erreichbar nur über das Compose-Netz. Der Dienst hat
+  # keine Authentifizierung, und ein Beleg zeigt Uhrzeit, Filiale und die
+  # letzten Kartenziffern; bei BIND_ADDR=0.0.0.0 hinge das sonst am LAN.
+  ocr:
+    build:
+      context: ./ocr
+    environment:
+      # Unterhalb dieser Konfidenz probiert der Dienst die übrigen drei
+      # Drehungen. Siehe ocr/server.py — der Wert stammt aus einer Messung
+      # über drei Bons und ist entsprechend grob.
+      OCR_CONF_THRESHOLD: ${OCR_CONF_THRESHOLD:-0.70}
+    healthcheck:
+      # Kein curl im Image; Python ist ohnehin da.
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      # Die Torch-Gewichte brauchen beim Start Zeit. Ohne start_period gilt der
+      # Dienst in dieser Zeit als ungesund und wird neu gestartet — endlos.
+      start_period: 60s
+
   api:
     build:
       context: .
@@ -33,6 +59,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # Nur started, nicht healthy: die App läuft ohne OCR vollständig weiter
+      # (Uploads landen auf 'skipped'). Auf einen 8-Sekunden-Modellstart zu
+      # warten, bevor die Belegverwaltung erreichbar ist, wäre die falsche
+      # Kopplung.
+      ocr:
+        condition: service_started
     volumes:
       - receipts:/data/receipts
 

@@ -1,0 +1,57 @@
+{
+  "sha256": "1f10cc488dbbbcedd75998ba6ca9d9c128b9b52a62232298159baabd7ef18743",
+  "merchant": "Lidl",
+  "photo": {
+    "rotation_deg": 90,
+    "notes": "Schwacher Werbeaufdruck hinter dem Text, leicht schief und unscharf. Preisspalte sitzt gegenueber den Namen leicht tiefer."
+  },
+  "total_cents": 2082,
+  "lines": [
+    {
+      "raw_name": "Bio Ingwer",
+      "price_cents": 117,
+      "qty_row": "0,170 kg x 6,90 EUR/kg"
+    },
+    {
+      "raw_name": "Gemüsezwiebeln",
+      "price_cents": 219
+    },
+    {
+      "raw_name": "Strauchtomaten",
+      "price_cents": 139
+    },
+    {
+      "raw_name": "Große Bauer Himbeere",
+      "price_cents": 44
+    },
+    {
+      "raw_name": "BarillaPesto Bas.&Pe",
+      "price_cents": 199
+    },
+    {
+      "raw_name": "Barilla Fusilli",
+      "price_cents": 229
+    },
+    {
+      "raw_name": "Eier a. BW Freiland.",
+      "price_cents": 189
+    },
+    {
+      "raw_name": "Zuckerwaffeln Milch.",
+      "price_cents": 249
+    },
+    {
+      "raw_name": "Vollkornbrötche",
+      "price_cents": 98,
+      "qty_row": "0,49 x 2"
+    },
+    {
+      "raw_name": "Lachsfilet mit Haut",
+      "price_cents": 599
+    }
+  ],
+  "unpriced_rows": [
+    "0,170 kg x 6,90 EUR/kg"
+  ],
+  "pruefung": "Summe der gedruckten Betraege = 20,82 = gedrucktes 'zu zahlen'."
+}

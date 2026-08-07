@@ -34,6 +34,21 @@ class Settings(BaseSettings):
         ge=1,
         description="Anzahl Belegbilder, die auf der Platte bleiben.",
     )
+    ocr_url: str = Field(
+        default="",
+        description=(
+            "Basis-URL des OCR-Service, z. B. http://ocr:8080. "
+            "Leer = NoopOCR, jeder Upload landet auf 'skipped'."
+        ),
+    )
+    ocr_timeout_s: float = Field(
+        default=120.0,
+        gt=0,
+        description=(
+            "Zeitgrenze für einen OCR-Aufruf. Großzügig: ein Beleg braucht "
+            "gemessen ~2,4 s, mit Drehungs-Rückfallebene das Vierfache."
+        ),
+    )
 
     @field_validator("database_url")
     @classmethod

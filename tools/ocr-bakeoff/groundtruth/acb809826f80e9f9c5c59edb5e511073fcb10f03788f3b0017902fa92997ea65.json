@@ -1,0 +1,49 @@
+{
+  "sha256": "acb809826f80e9f9c5c59edb5e511073fcb10f03788f3b0017902fa92997ea65",
+  "merchant": "EDEKA",
+  "photo": {
+    "rotation_deg": 90,
+    "notes": "Stark verblasster Thermodruck, zerknittert, auf dunklem Holz. Enthaelt einen Rabattcoupon als Gutschrift."
+  },
+  "total_cents": 1600,
+  "lines": [
+    {
+      "raw_name": "POWERADE M. 0,5L",
+      "price_cents": 99
+    },
+    {
+      "raw_name": "PFAND",
+      "price_cents": 25
+    },
+    {
+      "raw_name": "TRUE FR.TR.V.0,75L",
+      "price_cents": 449
+    },
+    {
+      "raw_name": "ARLA SKYR",
+      "price_cents": 199
+    },
+    {
+      "raw_name": "G&G WELTMEIST.0,45 € x 2",
+      "price_cents": 90
+    },
+    {
+      "raw_name": "BIO TEEK.COLD&FRE.",
+      "price_cents": 299
+    },
+    {
+      "raw_name": "TEEK.FRIC EISTEE",
+      "price_cents": 299
+    },
+    {
+      "raw_name": "Rabattcoupon (exter",
+      "price_cents": 140,
+      "gutschrift": true
+    }
+  ],
+  "unpriced_rows": [
+    "Nummer: 9823257370709",
+    "Posten: 8"
+  ],
+  "pruefung": "Artikel ohne Coupon = 14,60 = gedruckte Zwischensumme; 14,60 - 1,40 = 13,20 = gedruckte SUMME."
+}

@@ -11,6 +11,11 @@ from app.schemas.common import as_utc
 
 class LineItemIn(BaseModel):
     name: str | None = None
+    category: str | None = Field(
+        default=None,
+        description="Kopie aus dem Wörterbuch, kein Verweis. Später dort zu "
+        "korrigieren ändert diese Buchung absichtlich nicht.",
+    )
     qty: Decimal | None = Field(default=None, max_digits=10, decimal_places=3)
     unit_price_cents: int | None = Field(default=None, description="Stückpreis in Cent")
     total_cents: int | None = Field(
@@ -26,6 +31,7 @@ class LineItemOut(BaseModel):
 
     id: uuid.UUID
     name: str | None
+    category: str | None
     qty: Decimal | None
     unit_price_cents: int | None
     total_cents: int | None

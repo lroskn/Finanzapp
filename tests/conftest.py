@@ -51,6 +51,13 @@ os.environ["DATA_DIR"] = TEST_DATA_DIR
 os.environ["API_TOKEN"] = "test-token-abc123"
 os.environ["LOG_LEVEL"] = "WARNING"
 os.environ["RECEIPT_KEEP_COUNT"] = "10"
+# OCR aus. Die BackgroundTasks laufen in den Tests tatsächlich mit — mit
+# gesetzter OCR_URL schickte jeder Testupload sein Bild an den echten
+# docTR-Dienst: rund 2,5 s pro Beleg, und das Ergebnis hinge an einem Container,
+# der beim Testen gar nicht laufen muss. Deshalb hier leer, unabhängig davon,
+# was in .env steht. Wer die HTTP-Engine prüfen will, baut sie direkt —
+# siehe tests/test_ocr_http.py.
+os.environ["OCR_URL"] = ""
 
 from app.config import get_settings  # noqa: E402
 from app.db.session import dispose_engine, get_sessionmaker  # noqa: E402
@@ -115,7 +122,10 @@ async def clean_tables(database: None) -> AsyncIterator[None]:
 
     async with get_sessionmaker()() as session:
         await session.execute(
-            text("TRUNCATE transactions, line_items, attachments RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE transactions, line_items, attachments, product_aliases "
+                "RESTART IDENTITY CASCADE"
+            )
         )
         await session.commit()
 

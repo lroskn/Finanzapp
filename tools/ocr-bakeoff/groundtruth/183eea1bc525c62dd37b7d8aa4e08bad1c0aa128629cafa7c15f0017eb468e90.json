@@ -1,0 +1,24 @@
+{
+  "sha256": "183eea1bc525c62dd37b7d8aa4e08bad1c0aa128629cafa7c15f0017eb468e90",
+  "merchant": "REWE",
+  "photo": {
+    "rotation_deg": 90,
+    "notes": "Bon liegt quer, stark zerknittert, Faltenschatten queren die Preisspalte, warmes Kunstlicht."
+  },
+  "total_cents": 2025,
+  "lines": [
+    { "raw_name": "ANANAS GOLD", "price_cents": 332, "qty_row": "1,448 kg x 2,29 EUR/kg" },
+    { "raw_name": "BADEJUNGE SCHB.", "price_cents": 269 },
+    { "raw_name": "WELTM.CHIABROET.", "price_cents": 468, "qty_row": "12 Stk x 0,39" },
+    { "raw_name": "O.-SAFT O. FFL", "price_cents": 259 },
+    { "raw_name": "PFAND 0,25 EURO", "price_cents": 25 },
+    { "raw_name": "JA! JOGHURT 1,5", "price_cents": 79 },
+    { "raw_name": "KIRSCH GRUETZE", "price_cents": 299 },
+    { "raw_name": "BANANE", "price_cents": 269 },
+    { "raw_name": "PFAND 0,25 EURO", "price_cents": 25 }
+  ],
+  "unpriced_rows": [
+    "1,448 kg x 2,29 EUR/kg",
+    "12 Stk x 0,39"
+  ]
+}

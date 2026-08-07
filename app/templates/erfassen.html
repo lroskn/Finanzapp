@@ -1,0 +1,319 @@
+{% extends "base.html" %}
+
+{% block title %}Erfassen{% endblock %}
+
+{% block content %}
+  <h1>Erfassen</h1>
+  <p class="sub">Buchung anlegen oder Belegbild hochladen.</p>
+
+  <fieldset id="token-box" hidden>
+    <legend>API-Token</legend>
+    <label>
+      Token aus <code>API_TOKEN</code>
+      <input type="password" id="token" autocomplete="off" inputmode="latin"
+             placeholder="500020d6…">
+    </label>
+    <button type="button" id="token-save">Token merken</button>
+    <p class="hint">
+      Bleibt im <code>localStorage</code> dieses Browsers und wird nur an diese
+      App geschickt.
+    </p>
+  </fieldset>
+
+  <form id="expense-form" autocomplete="off">
+    <fieldset>
+      <legend>Buchung</legend>
+
+      <div class="seg" role="group" aria-label="Vorzeichen">
+        <button type="button" id="sign-out" aria-pressed="true">Ausgabe</button>
+        <button type="button" id="sign-in" aria-pressed="false">Einnahme</button>
+      </div>
+
+      <label>
+        Betrag in Euro
+        {# inputmode=decimal blendet auf iOS die Zifferntastatur mit Komma ein. #}
+        <input type="text" id="amount" inputmode="decimal" required
+               placeholder="19,99">
+      </label>
+
+      <label>
+        Händler
+        <input type="text" id="merchant" required placeholder="Rewe">
+      </label>
+
+      <div class="row">
+        <label>
+          Zahlart
+          <select id="payment_method" required>
+            <option value="girocard">girocard</option>
+            <option value="Bargeld">Bargeld</option>
+            <option value="Kreditkarte">Kreditkarte</option>
+            <option value="PayPal">PayPal</option>
+            <option value="Überweisung">Überweisung</option>
+            <option value="Lastschrift">Lastschrift</option>
+          </select>
+        </label>
+        <label>
+          Kategorie
+          <input type="text" id="category" list="kategorien" placeholder="optional">
+          <datalist id="kategorien">
+            <option value="Lebensmittel"></option>
+            <option value="Restaurant"></option>
+            <option value="Transport"></option>
+            <option value="Drogerie"></option>
+            <option value="Haushalt"></option>
+            <option value="Freizeit"></option>
+          </datalist>
+        </label>
+      </div>
+
+      <label>
+        Zeitpunkt
+        <input type="datetime-local" id="booked_at">
+        <span class="hint">Leer lassen für jetzt. Eingabe ist Ortszeit und wird
+          nach UTC umgerechnet.</span>
+      </label>
+
+      <label>
+        Notiz
+        <textarea id="note" rows="2" placeholder="optional"></textarea>
+      </label>
+
+      <button type="submit" id="expense-submit">Buchung anlegen</button>
+      <div id="expense-msg" hidden></div>
+    </fieldset>
+  </form>
+
+  <form id="receipt-form" autocomplete="off">
+    <fieldset>
+      <legend>Beleg</legend>
+      <label>
+        Bild oder Bilder
+        {# Kein capture-Attribut: so lässt iOS die Wahl zwischen Kamera,
+           Fotomediathek und Dateien statt direkt die Kamera zu öffnen. #}
+        <input type="file" id="files" accept="image/*" multiple required>
+      </label>
+      <button type="submit" id="receipt-submit">Hochladen</button>
+      <div id="receipt-msg" hidden></div>
+      <p class="hint">
+        Dedupliziert über den sha256 des Inhalts — dasselbe Bild zweimal
+        hochzuladen legt nichts Neues an.
+      </p>
+    </fieldset>
+  </form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  "use strict";
+
+  const TOKEN_KEY = "finance_token";
+  const $ = (id) => document.getElementById(id);
+
+  /* ---------- Token ---------------------------------------------------- */
+
+  let token = localStorage.getItem(TOKEN_KEY) || "";
+
+  function requireToken() {
+    if (token) return true;
+    $("token-box").hidden = false;
+    $("token").focus();
+    return false;
+  }
+
+  if (!token) $("token-box").hidden = false;
+
+  $("token-save").addEventListener("click", () => {
+    token = $("token").value.trim();
+    if (!token) return;
+    localStorage.setItem(TOKEN_KEY, token);
+    $("token-box").hidden = true;
+  });
+
+  function forgetToken() {
+    localStorage.removeItem(TOKEN_KEY);
+    token = "";
+    $("token-box").hidden = false;
+  }
+
+  /* ---------- Hilfen --------------------------------------------------- */
+
+  // crypto.randomUUID() gibt es nur im Secure Context. Die App läuft über
+  // http:// im Tailnet, also von Hand aus getRandomValues — das ist überall da.
+  function uuid4() {
+    const b = new Uint8Array(16);
+    crypto.getRandomValues(b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-` +
+           `${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  // Euro-Eingabe → Cent-Integer, ohne float. 19,99 ist als float nicht 19,99,
+  // und diese Ungenauigkeit soll die API gar nicht erst erreichen.
+  function eurosToCents(raw) {
+    const s = String(raw).trim().replace(/\s|\./g, "").replace(",", ".");
+    if (!/^\d+(\.\d+)?$/.test(s)) {
+      throw new Error("Betrag nicht lesbar — z. B. 19,99");
+    }
+    const [whole, frac = ""] = s.split(".");
+    let cents = BigInt(whole) * 100n + BigInt((frac + "00").slice(0, 2));
+    // Dritte Nachkommastelle kaufmännisch aufrunden, wie app/money.py.
+    if (Number(frac[2]) >= 5) cents += 1n;
+    if (cents > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error("Betrag ist unrealistisch groß");
+    }
+    return Number(cents);
+  }
+
+  function formatCents(cents, currency = "EUR") {
+    const sign = cents < 0 ? "-" : "";
+    const abs = Math.abs(cents);
+    const whole = String(Math.floor(abs / 100)).replace(
+      /\B(?=(\d{3})+(?!\d))/g, ".");
+    return `${sign}${whole},${String(abs % 100).padStart(2, "0")} ${currency}`;
+  }
+
+  function show(el, text, ok) {
+    el.textContent = text;
+    el.className = `msg ${ok ? "ok" : "err"}`;
+    el.hidden = false;
+  }
+
+  async function describeError(res) {
+    if (res.status === 401) {
+      forgetToken();
+      return "Token abgelehnt (401). Bitte neu eingeben.";
+    }
+    let detail = "";
+    try {
+      const body = await res.json();
+      detail = typeof body.detail === "string"
+        ? body.detail
+        : JSON.stringify(body.detail ?? body);
+    } catch {
+      detail = await res.text();
+    }
+    return `Fehler ${res.status}: ${detail}`;
+  }
+
+  /* ---------- Vorzeichen ----------------------------------------------- */
+
+  let negative = true;
+  function setSign(neg) {
+    negative = neg;
+    $("sign-out").setAttribute("aria-pressed", String(neg));
+    $("sign-in").setAttribute("aria-pressed", String(!neg));
+  }
+  $("sign-out").addEventListener("click", () => setSign(true));
+  $("sign-in").addEventListener("click", () => setSign(false));
+
+  /* ---------- Buchung anlegen ------------------------------------------ */
+
+  // Pro ausgefülltem Formular ein Key: ein Doppeltipp oder ein Retry nach
+  // abgebrochener Mobilfunkverbindung legt damit keine zweite Buchung an.
+  let idempotencyKey = uuid4();
+
+  $("expense-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const msg = $("expense-msg");
+    if (!requireToken()) return show(msg, "Erst den Token hinterlegen.", false);
+
+    let amountCents;
+    try {
+      amountCents = eurosToCents($("amount").value);
+    } catch (err) {
+      return show(msg, err.message, false);
+    }
+    if (amountCents === 0) return show(msg, "Betrag ist 0.", false);
+
+    const payload = {
+      merchant: $("merchant").value.trim(),
+      amount_cents: negative ? -amountCents : amountCents,
+      payment_method: $("payment_method").value,
+    };
+    const category = $("category").value.trim();
+    const note = $("note").value.trim();
+    const bookedAt = $("booked_at").value;
+    if (category) payload.category = category;
+    if (note) payload.note = note;
+    // Der Wert des Feldes ist Ortszeit ohne Zone. Ohne Offset läse die API ihn
+    // als UTC — im Sommer zwei Stunden daneben. Deshalb explizit umrechnen.
+    if (bookedAt) payload.booked_at = new Date(bookedAt).toISOString();
+
+    const btn = $("expense-submit");
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/expenses", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) return show(msg, await describeError(res), false);
+
+      const t = await res.json();
+      const again = res.status === 200 ? " (war schon angelegt)" : "";
+      show(msg, `${formatCents(t.amount_cents, t.currency)} bei ` +
+                `${t.merchant} gespeichert${again}.`, true);
+
+      $("expense-form").reset();
+      setSign(true);
+      idempotencyKey = uuid4();
+    } catch (err) {
+      show(msg, `Netzwerkfehler: ${err.message}`, false);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  /* ---------- Beleg hochladen ------------------------------------------ */
+
+  $("receipt-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const msg = $("receipt-msg");
+    if (!requireToken()) return show(msg, "Erst den Token hinterlegen.", false);
+
+    const files = $("files").files;
+    if (!files.length) return show(msg, "Keine Datei gewählt.", false);
+
+    const fd = new FormData();
+    for (const f of files) fd.append("file", f);
+
+    const btn = $("receipt-submit");
+    btn.disabled = true;
+    show(msg, `Lade ${files.length} Datei(en) hoch…`, true);
+    try {
+      // Kein Content-Type setzen — den Multipart-Boundary macht der Browser.
+      const res = await fetch("/api/receipts", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${token}` },
+        body: fd,
+      });
+
+      if (!res.ok) return show(msg, await describeError(res), false);
+
+      const { attachments } = await res.json();
+      const dupes = attachments.filter((a) => a.duplicate).length;
+      const fresh = attachments.length - dupes;
+      const parts = [];
+      if (fresh) parts.push(`${fresh} gespeichert`);
+      if (dupes) parts.push(`${dupes} schon bekannt`);
+      show(msg, `${parts.join(", ")}. OCR läuft im Hintergrund.`, true);
+
+      $("receipt-form").reset();
+    } catch (err) {
+      show(msg, `Netzwerkfehler: ${err.message}`, false);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+})();
+</script>
+{% endblock %}

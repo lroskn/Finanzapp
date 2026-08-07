@@ -4,7 +4,7 @@ import uuid
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, ForeignKey, Integer, Numeric, Text
+from sqlalchemy import BigInteger, ForeignKey, Index, Integer, Numeric, Text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 class LineItem(Base):
     __tablename__ = "line_items"
+    __table_args__ = (Index("ix_line_items_category", "category"),)
 
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid7)
 
@@ -27,7 +28,14 @@ class LineItem(Base):
         index=True,
     )
 
+    # Bei Belegpositionen der Rohtext, so wie er gedruckt wurde
+    # ("BADEJUNGE SCH."). Bei Handeingaben das, was jemand getippt hat.
     name: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Kopie aus dem Wörterbuch zum Zeitpunkt des Bestätigens, kein Verweis.
+    # Eine spätere Korrektur in product_aliases lässt diesen Wert absichtlich
+    # unberührt — siehe CLAUDE.md.
+    category: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Die einzige Nicht-Integer-Zahl im Datenmodell: Mengen haben echte
     # Bruchteile (0.375 kg). Preise daneben bleiben Cent-Integer.

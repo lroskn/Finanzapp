@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Prüfen{% endblock %}
+
+{% block content %}
+  <h1>Prüfen</h1>
+  <p class="sub">
+    {% if attachments %}
+      {{ attachments|length }} Beleg(e) ohne Buchung. Was das OCR unsicher fand,
+      steht oben.
+    {% else %}
+      Nichts offen — jeder hochgeladene Beleg ist gebucht.
+    {% endif %}
+  </p>
+
+  {% if attachments %}
+    <div class="scroll">
+      <table class="queue">
+        <thead>
+          <tr>
+            <th>Hochgeladen</th>
+            <th>Beleg</th>
+            <th>Status</th>
+            <th>Bild</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in attachments %}
+            <tr>
+              {# created_at ist UTC; Anzeige ist Sache des Templates. #}
+              <td class="date">
+                <a href="/pruefen/{{ a.id }}">{{ a.created_at.strftime("%d.%m.%Y %H:%M") }}</a>
+              </td>
+              <td><a href="/pruefen/{{ a.id }}"><code>{{ a.sha256[:12] }}…</code></a></td>
+              <td><span class="tag">{{ a.ocr_status }}</span></td>
+              <td>
+                {% if a.file_present %}
+                  vorhanden
+                {% else %}
+                  <span class="neg">geräumt</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty">Nichts zu prüfen — <a href="/neu">Beleg hochladen</a>.</p>
+  {% endif %}
+
+  <footer>
+    Zeiten in UTC · Ein Beleg verlässt diese Liste, sobald er gebucht ist
+  </footer>
+{% endblock %}

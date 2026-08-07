@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+#
+# Der Messcontainer. Enthält die Vorverarbeitung, den Zeilengrupperer und die
+# Bewertung — also alles, was für jede Engine identisch sein muss.
+#
+# SQLAlchemy ist hier drin, obwohl keine Datenbank angefasst wird: das Harness
+# importiert app.services.aliases.normalize(), und dieses Modul hängt am ORM.
+# Die Funktion nachzubauen wäre die billigere Abhängigkeit und der teurere
+# Fehler — CLAUDE.md lässt genau eine Stelle zu, an der normalisiert wird.
+
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/repo:/harness
+
+# libgl/libglib: opencv-python-headless verzichtet auf die GUI-Bindings, braucht
+# aber weiterhin libglib. Ohne das scheitert schon der import mit einem
+# Linker-Fehler, der nach einem Python-Problem aussieht.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libglib2.0-0 \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+      opencv-python-headless==4.10.0.84 \
+      pillow==11.0.0 \
+      httpx==0.28.1 \
+      "sqlalchemy[asyncio]>=2.0.36"
+
+WORKDIR /harness

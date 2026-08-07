@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import DateTime, ForeignKey, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -24,6 +24,13 @@ OCR_FAILED = "failed"
 
 class Attachment(Base):
     __tablename__ = "attachments"
+    __table_args__ = (
+        # Deckt die Retention-Abfrage ab: nach Status filtern, nach Alter
+        # sortieren. Steht seit Migration 0001 in der DB und muss hier
+        # mitdeklariert sein — sonst hält --autogenerate ihn für überflüssig
+        # und schreibt ein op.drop_index() in die nächste Migration.
+        Index("ix_attachments_ocr_status_created_at", "ocr_status", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid7)
 

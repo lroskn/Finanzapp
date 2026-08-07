@@ -1,0 +1,51 @@
+# Bake-off-Stack. Bewusst getrennt vom Anwendungs-Compose: hier laufen
+# Torch- und Paddle-Images, die im Dependency-Baum der App nichts verloren
+# haben. Nach der Entscheidung bleibt genau ein Engine-Service übrig und zieht
+# als OCR-Service in die docker-compose.yml der App um.
+#
+# Eine Engine pro Lauf — nicht aus Ordnungsliebe, sondern weil die Platte es
+# nicht anders zulässt (16 GB gesamt, PaddleOCR und docTR je mehrere GB).
+#
+#   ./run.sh tesseract
+#   ./run.sh rapidocr
+#
+name: ocr-bakeoff
+
+services:
+  # Ein Service für alle vier Kandidaten, der Build-Kontext kommt aus $ENGINE.
+  # Dadurch bleibt der Hostname konstant und das Harness braucht keine
+  # Fallunterscheidung — es kennt nur eine URL.
+  engine:
+    build:
+      # Der Pfad kommt aus run.sh. Für 'doctr' zeigt er auf ../../ocr, also auf
+      # den echten Produktions-Service — es gibt keine zweite docTR-Definition,
+      # die auseinanderdriften könnte. Ein Nachlauf misst damit genau die
+      # Engine, die auch läuft.
+      context: ${ENGINE_CONTEXT:?ENGINE_CONTEXT wird von run.sh gesetzt}
+    image: bakeoff-${ENGINE}
+    # Ohne Grenze würde ein Kandidat, der sich zu viel nimmt, den ganzen LXC
+    # (5 GB) mitsamt der laufenden App in den Swap drücken. 3 GB ist auch die
+    # Messgrenze: was hier stirbt, ist für diesen Host zu groß.
+    mem_limit: 3g
+
+  harness:
+    build:
+      context: .
+      dockerfile: Dockerfile.harness
+    depends_on: [engine]
+    volumes:
+      # Die App als Quelle für app.ocr.base und app.services.aliases.normalize.
+      # Nur lesend: das Harness hat im Anwendungscode nichts zu ändern.
+      - ../..:/repo:ro
+      - ./:/harness
+      # Die echten Belegbilder aus dem laufenden Stack. Ebenfalls nur lesend —
+      # ein Messlauf darf die Belege nicht anfassen können.
+      - finance_receipts:/data/receipts:ro
+    environment:
+      ENGINE: ${ENGINE:?ENGINE muss gesetzt sein}
+      OCR_URL: http://engine:8080
+    command: ["python", "-m", "harness.run"]
+
+volumes:
+  finance_receipts:
+    external: true

@@ -1,18 +1,26 @@
-"""Offene Routen: Health-Check und die HTML-Übersicht. Kein Token nötig."""
+"""Offene Routen: Health-Check und die HTML-Übersicht. Kein Token nötig.
+
+Die Seiten liefern nur Markup aus. Geschrieben — und im Fall der Prüfseite auch
+das Belegbild gelesen — wird ausschließlich über ``/api/*`` mit Token; siehe den
+Auth-Abschnitt in CLAUDE.md.
+"""
 
 from __future__ import annotations
 
 import logging
+import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Request, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
 
 from app.api.deps import SessionDep
 from app.money import format_cents
+from app.services import aliases as alias_service
 from app.services import expenses as expense_service
+from app.services import receipts as receipt_service
 
 log = logging.getLogger(__name__)
 
@@ -53,5 +61,67 @@ async def index(request: Request, session: SessionDep) -> HTMLResponse:
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={"transactions": transactions},
+        context={"transactions": transactions, "page": "index"},
+    )
+
+
+@router.get(
+    "/neu",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    summary="Formular für Buchung und Belegupload",
+)
+async def neu(request: Request) -> HTMLResponse:
+    """Reines Formular. Die Seite ist offen wie ``/``, aber sie kann nichts:
+    Angelegt wird ausschließlich über ``/api/*``, und dafür braucht der Browser
+    den Token, den der Benutzer selbst hinterlegt.
+    """
+    return templates.TemplateResponse(
+        request=request,
+        name="erfassen.html",
+        context={"page": "neu"},
+    )
+
+
+@router.get(
+    "/pruefen",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    summary="Warteschlange der ungebuchten Belege",
+)
+async def pruefen(request: Request, session: SessionDep) -> HTMLResponse:
+    attachments = await receipt_service.unbooked(session, limit=INDEX_LIMIT)
+    return templates.TemplateResponse(
+        request=request,
+        name="pruefen.html",
+        context={"attachments": attachments, "page": "pruefen"},
+    )
+
+
+@router.get(
+    "/pruefen/{attachment_id}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    summary="Einen Beleg prüfen und buchen",
+)
+async def pruefen_detail(
+    request: Request, session: SessionDep, attachment_id: uuid.UUID
+) -> HTMLResponse:
+    attachment = await receipt_service.find_by_id(session, attachment_id)
+    if attachment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Beleg nicht gefunden")
+
+    booked = await receipt_service.booked_transaction(session, attachment)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="pruefen_detail.html",
+        context={
+            "attachment": attachment,
+            "booked": booked,
+            # Füttert die datalist. Kein Pflichtvokabular, nur was schon da ist —
+            # eine Kategorienverwaltung ist in CLAUDE.md ausdrücklich ausgeschlossen.
+            "categories": await alias_service.known_categories(session),
+            "page": "pruefen",
+        },
     )

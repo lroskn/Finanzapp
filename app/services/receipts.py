@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import mimetypes
+import uuid
 from pathlib import Path
 
 from fastapi import UploadFile
@@ -14,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.db.base import utcnow
-from app.models.attachment import OCR_PENDING, Attachment
+from app.models.attachment import OCR_NEEDS_REVIEW, OCR_PENDING, Attachment
+from app.models.transaction import Transaction
 
 log = logging.getLogger(__name__)
 
@@ -115,3 +117,40 @@ async def store_upload(
 
     await session.refresh(attachment)
     return attachment, False
+
+
+async def find_by_id(session: AsyncSession, attachment_id: uuid.UUID) -> Attachment | None:
+    return await session.scalar(select(Attachment).where(Attachment.id == attachment_id))
+
+
+async def unbooked(session: AsyncSession, limit: int = 50) -> list[Attachment]:
+    """Belege, zu denen noch keine Buchung existiert — die Prüf-Warteschlange.
+
+    Sortiert: was das OCR unsicher fand, zuerst; danach die neuesten. Sobald
+    eine echte Engine läuft, wandert damit oben hin, was Aufmerksamkeit
+    braucht, statt nur das Jüngste.
+    """
+    result = await session.scalars(
+        select(Attachment)
+        .where(Attachment.transaction_id.is_(None))
+        .order_by(
+            (Attachment.ocr_status == OCR_NEEDS_REVIEW).desc(),
+            Attachment.created_at.desc(),
+            Attachment.id.desc(),
+        )
+        .limit(limit)
+    )
+    return list(result)
+
+
+async def booked_transaction(session: AsyncSession, attachment: Attachment) -> Transaction | None:
+    """Die Buchung zu einem Beleg, falls schon gebucht.
+
+    Die Prüfseite zeigt damit an, dass es hier nichts mehr zu tun gibt, statt
+    ein Formular anzubieten, dessen Absenden nur 200 statt 201 liefern würde.
+    """
+    if attachment.transaction_id is None:
+        return None
+    return await session.scalar(
+        select(Transaction).where(Transaction.id == attachment.transaction_id)
+    )

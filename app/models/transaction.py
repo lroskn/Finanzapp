@@ -18,6 +18,9 @@ if TYPE_CHECKING:
 # Freitext in der DB, aber praktisch eine Enum. Bewusst kein Postgres-ENUM:
 # eine neue Quelle soll kein ALTER TYPE brauchen.
 SOURCE_MANUAL = "manual"
+# Aus einem Belegbild entstanden. external_id ist dort der sha256 des Bildes,
+# damit derselbe Beleg nie zwei Buchungen erzeugt.
+SOURCE_RECEIPT = "receipt"
 
 STATUS_CONFIRMED = "confirmed"
 STATUS_PENDING = "pending"

@@ -1,0 +1,33 @@
+{
+  "sha256": "5995d7cd08fde7cd3874aa25f1b93c40a274b727f656f3c3c4573c16dd0b8b01",
+  "merchant": "EDEKA",
+  "photo": {
+    "rotation_deg": 90,
+    "notes": "In der Hand gehalten, stark zerknittert, dunkler Hintergrund, schwaches Licht, Knickschatten quer ueber der Positionsliste."
+  },
+  "total_cents": 1171,
+  "lines": [
+    {
+      "raw_name": "G7 SPEISEEIS",
+      "price_cents": 449
+    },
+    {
+      "raw_name": "PRIME BL.RASP.0,5L",
+      "price_cents": 199
+    },
+    {
+      "raw_name": "PFAND",
+      "price_cents": 25
+    },
+    {
+      "raw_name": "MUEHL.SCHINKEN",
+      "price_cents": 249
+    },
+    {
+      "raw_name": "E.SCHOKO MUFFIN",
+      "price_cents": 249
+    }
+  ],
+  "unpriced_rows": [],
+  "pruefung": "Summe der gedruckten Betraege = 11,71 = gedruckte SUMME."
+}
