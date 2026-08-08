@@ -7,7 +7,7 @@
   <p class="sub">
     {% if transactions %}
       Die {{ transactions|length }} neuesten Einträge, nach Buchungsdatum sortiert.
-      Zeilen mit Positionen lassen sich anklicken.
+      Zeilen mit Elementen lassen sich anklicken.
     {% else %}
       Noch nichts erfasst.
     {% endif %}
@@ -33,14 +33,15 @@
             <tr {% if t.line_items %}
                   class="clickable" tabindex="0" role="button"
                   aria-haspopup="dialog" data-detail="detail-{{ t.id }}"
-                  title="Positionen anzeigen"
+                  title="Elemente anzeigen"
                 {% endif %}>
               {# booked_at ist UTC; Anzeige ist Sache des Templates, nicht der Datenschicht. #}
               <td class="date">{{ t.booked_at.strftime("%d.%m.%Y %H:%M") }}</td>
               <td>
                 {{ t.merchant or "—" }}
                 {% if t.line_items %}
-                  <span class="tag count">{{ t.line_items|length }} Pos.</span>
+                  {% set anzahl = t.line_items|length %}
+                  <span class="tag count">{{ anzahl }} Element{{ "" if anzahl == 1 else "e" }}</span>
                 {% endif %}
               </td>
               <td>{{ t.category or "—" }}</td>
@@ -120,7 +121,7 @@
       {% endif %}
     {% endfor %}
 
-    <dialog id="detail" aria-label="Positionen der Buchung">
+    <dialog id="detail" aria-label="Elemente der Buchung">
       <div id="detail-body"></div>
       <form method="dialog" class="close"><button>Schließen</button></form>
     </dialog>

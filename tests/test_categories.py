@@ -129,7 +129,18 @@ class TestBuchungsliste:
         # Die Positionen stehen samt Warengruppe im Fenster, nicht nur die Summe.
         assert "BADEJUNGE SCH." in page
         assert "Käse" in page
-        assert "2 Pos." in page
+        assert "2 Elemente" in page
+
+    async def test_zaehler_wird_im_singular_gebeugt(self, client: AsyncClient) -> None:
+        """„1 Elemente" ist der Klassiker, den niemand beim Bauen bemerkt."""
+        await self._buchung(
+            client,
+            amount_cents=-300,
+            line_items=[{"name": "MUESLI", "total_cents": -300}],
+        )
+        page = (await client.get("/")).text
+        assert "1 Element<" in page
+        assert "1 Elemente" not in page
 
     async def test_buchung_ohne_positionen_bleibt_stumm(self, client: AsyncClient) -> None:
         """Ein Klick, der ein leeres Fenster öffnet, ärgert mehr als eine tote Zeile."""

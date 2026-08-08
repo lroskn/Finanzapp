@@ -605,9 +605,13 @@ Gutschrift-Häkchen ist das ein Vorschlag und keine Wahrheit — er landet nur i
 einem leeren Feld und ist überschreibbar. Neue Händler ergänzt man in
 `MERCHANT_CATEGORIES`.
 
-In der Buchungsliste ist jede Zeile **mit Positionen** anklickbar (Maus,
-`Tab` + `Enter`) und öffnet ein Fenster mit allen Positionen samt Warengruppe,
-Menge, Einzelpreis und Summe. Zeilen ohne Positionen reagieren nicht.
+In der Buchungsliste ist jede Zeile **mit Elementen** anklickbar (Maus,
+`Tab` + `Enter`) und öffnet ein Fenster mit allen Elementen samt Warengruppe,
+Menge, Einzelpreis und Summe. Zeilen ohne Elemente reagieren nicht.
+
+> **Element** ist der Oberflächenbegriff für das, was im Code `line_items`
+> heißt. Bewusst nicht „Artikel": Pfand, Rabatt, Coupon und Leergut stehen
+> genauso in der Liste und sind keine Artikel.
 
 Nachträglich ändern lässt sich beides nicht: es gibt keinen Änderungsweg für
 Buchungen, nur den beim Anlegen.

@@ -691,6 +691,19 @@ Buchung.
 
 ## Buchungsliste
 
+> **Sprachregelung:** die Oberfläche nennt die Bestandteile einer Buchung
+> **Elemente** („5 Elemente", „Element hinzufügen"). Code und Doku sagen
+> weiterhin *Position* — `line_items`, `ParsedLine`, `position`,
+> `_collect_lines`. Dieselbe Trennung wie bei `category`/„Warengruppe": der
+> Code ist englisch bzw. fachlich, die Labels sind deutsch. „Elemente" wurde
+> gewählt, weil ein Bon eben nicht nur Artikel enthält — Pfand, Rabatt, Coupon
+> und Leergut sind genauso Zeilen, und jeder engere Begriff wäre bei der Hälfte
+> davon gelogen.
+>
+> Der Zähler wird gebeugt (`1 Element`, `5 Elemente`). Klingt nach einer
+> Kleinigkeit, ist aber der Fehler, den man beim Bauen zuverlässig übersieht —
+> deshalb hängt ein Test daran.
+
 `/` zeigt die Kategorie als eigene Spalte. Zeilen **mit** Positionen sind
 anklickbar und öffnen ein `<dialog>` mit allen Positionen samt Warengruppe,
 Menge, Einzelpreis und Summe; Zeilen ohne Positionen bleiben stumm — ein Klick, der ein

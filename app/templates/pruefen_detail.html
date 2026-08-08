@@ -92,7 +92,7 @@
       </fieldset>
 
       <fieldset>
-        <legend>Positionen</legend>
+        <legend>Elemente</legend>
 
         <div class="scroll">
           <table class="items">
@@ -113,8 +113,8 @@
         </div>
 
         <div class="toolbar">
-          <button type="button" id="add-row">Position hinzufügen</button>
-          <button type="button" id="add-rest">Restbetrag als Position</button>
+          <button type="button" id="add-row">Element hinzufügen</button>
+          <button type="button" id="add-rest">Restbetrag als eigenes Element</button>
           <button type="button" id="reload-ocr" title="Verwirft die Tabelle und übernimmt den Vorschlag aus dem Belegbild neu">
             Vorschlag neu laden
           </button>
@@ -126,14 +126,14 @@
         <p class="hint" id="ocr-hint" hidden></p>
 
         <div class="totals" id="totals">
-          <span>Positionen: <strong id="sum-items">0,00 €</strong></span>
+          <span>Elemente: <strong id="sum-items">0,00 €</strong></span>
           <span>Beleg: <strong id="sum-receipt">0,00 €</strong></span>
           <span id="sum-diff"></span>
         </div>
 
         <p class="hint">
-          Positionen sind freiwillig — ohne sie wird nur die Belegsumme gebucht.
-          Gibst du welche an, müssen sie exakt aufgehen; eine vergessene Zeile
+          Elemente sind freiwillig — ohne sie wird nur die Belegsumme gebucht.
+          Gibst du welche an, müssen sie exakt aufgehen; ein vergessenes Element
           fällt so hier auf und nicht Monate später in einer Auswertung.
         </p>
       </fieldset>
@@ -430,7 +430,7 @@
 
     if (receipt === null || filled === 0) {
       box.className = "totals";
-      diff.textContent = filled === 0 ? "keine Positionen" : "";
+      diff.textContent = filled === 0 ? "keine Elemente" : "";
     } else if (sum === receipt) {
       box.className = "totals ok";
       diff.textContent = "geht auf";
@@ -564,7 +564,7 @@
       const name = f.name.value.trim();
       if (cents === null && !name) continue;      // leere Zeile, ignorieren
       if (cents === null) {
-        return A.show(msg, `Position ${i + 1} (${name}) hat keine lesbare Summe.`, false);
+        return A.show(msg, `Element ${i + 1} (${name}) hat keine lesbare Summe.`, false);
       }
       const category = f.category.value.trim() || null;
       items.push({ name: name || null, category, total_cents: cents, position: i });
@@ -576,7 +576,7 @@
     const sum = items.reduce((acc, it) => acc + it.total_cents, 0);
     if (items.length && sum !== receipt) {
       return A.show(msg,
-        `Positionen ergeben ${A.formatCents(sum)}, der Beleg lautet über ` +
+        `Elemente ergeben ${A.formatCents(sum)}, der Beleg lautet über ` +
         `${A.formatCents(receipt)}. Differenz ${A.formatCents(sum - receipt)}.`, false);
     }
 
@@ -657,7 +657,7 @@
     if (!data.parsed || !data.lines.length) {
       hint.hidden = false;
       hint.textContent = data.parsed
-        ? "Im Belegbild wurden keine Positionen erkannt — bitte von Hand erfassen."
+        ? "Im Belegbild wurden keine Elemente erkannt — bitte von Hand erfassen."
         : `Für diesen Beleg liegt kein OCR-Ergebnis vor (Status ${data.ocr_status}).`;
       return false;
     }
@@ -692,7 +692,10 @@
 
     restoring = false;
 
-    const teile = [`${data.lines.length} Positionen aus dem Belegbild übernommen`];
+    const anzahl = data.lines.length;
+    const teile = [
+      `${anzahl} Element${anzahl === 1 ? "" : "e"} aus dem Belegbild übernommen`,
+    ];
     if (data.merchant) teile.push(`Händler „${data.merchant}"`);
     const unsicher = data.lines.filter((l) => l.name_uncertain).length;
     if (unsicher) {
@@ -727,7 +730,7 @@
     });
     if (!offen.length) {
       hint.hidden = false;
-      hint.textContent = "Keine Position ohne Warengruppe — nichts einzusortieren.";
+      hint.textContent = "Kein Element ohne Warengruppe — nichts einzusortieren.";
       return;
     }
 
