@@ -58,6 +58,11 @@ os.environ["RECEIPT_KEEP_COUNT"] = "10"
 # was in .env steht. Wer die HTTP-Engine prüfen will, baut sie direkt —
 # siehe tests/test_ocr_http.py.
 os.environ["OCR_URL"] = ""
+# Klassifizierung aus, aus demselben Grund und mit mehr Nachdruck: mit einem
+# Schlüssel in .env würde jeder Testlauf echte, kostenpflichtige API-Aufrufe
+# absetzen. Tests gegen den Klassifizierer bauen ihn sich selbst — siehe
+# tests/test_classify.py.
+os.environ["ANTHROPIC_API_KEY"] = ""
 
 from app.config import get_settings  # noqa: E402
 from app.db.session import dispose_engine, get_sessionmaker  # noqa: E402

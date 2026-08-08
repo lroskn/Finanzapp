@@ -109,6 +109,9 @@
           <button type="button" id="reload-ocr" title="Verwirft die Tabelle und übernimmt den Vorschlag aus dem Belegbild neu">
             Vorschlag neu laden
           </button>
+          <button type="button" id="classify" title="Schickt die Bezeichnungen ohne Kategorie an das Sprachmodell. Es kommen Vorschläge zurück, keine gesetzten Kategorien.">
+            Unbekannte einsortieren
+          </button>
         </div>
 
         <p class="hint" id="ocr-hint" hidden></p>
@@ -332,7 +335,12 @@
       const b = document.createElement("button");
       b.type = "button";
       b.className = "chip";
-      b.textContent = `${s.alias.category} · ${s.alias.raw_name} (${Math.round(s.score * 100)} %)`;
+      /* Woher der Vorschlag kommt, gehört sichtbar aufs Etikett: ein
+         LLM-Eintrag trifft den Schlüssel exakt und sähe sonst aus wie ein
+         gewachsener Wörterbucheintrag, den nur ein Verleser knapp verfehlt
+         hat. Bestätigt wird beides gleich — mit einem Klick. */
+      const herkunft = s.alias.origin === "llm" ? "🤖" : `${Math.round(s.score * 100)} %`;
+      b.textContent = `${s.alias.category} · ${s.alias.raw_name} (${herkunft})`;
       b.addEventListener("click", () => {
         f.category.value = s.alias.category;
         f.learn.checked = true;   // der Verleser soll als eigener Eintrag dazu
@@ -627,6 +635,66 @@
 
   $("reload-ocr").addEventListener("click", () => loadProposal());
 
+  /* ---------- Unbekannte einsortieren lassen ---------------------------- */
+
+  /* Schickt nur die Bezeichnungen ohne Kategorie los und schreibt daraus
+     unbestätigte Wörterbucheinträge. Die kommen anschließend über denselben
+     Lookup zurück, den die Seite ohnehin benutzt — als Vorschlag, nicht als
+     gesetzte Kategorie. Bestätigt wird mit einem Klick auf den Chip. */
+
+  async function classifyUnknown() {
+    const hint = $("ocr-hint");
+    if (!requireToken()) return;
+
+    const offen = itemRows().filter((tr) => {
+      const f = rowFields(tr);
+      return f.name.value.trim() && !f.category.value.trim();
+    });
+    if (!offen.length) {
+      hint.hidden = false;
+      hint.textContent = "Keine Position ohne Kategorie — nichts einzusortieren.";
+      return;
+    }
+
+    const btn = $("classify");
+    btn.disabled = true;
+    hint.hidden = false;
+    hint.textContent = `${offen.length} Bezeichnungen werden eingeordnet…`;
+
+    try {
+      const res = await A.api("/api/aliases/classify", {
+        method: "POST",
+        json: {
+          names: offen.map((tr) => rowFields(tr).name.value.trim()),
+          merchant: $("merchant").value.trim() || null,
+        },
+      });
+      if (!res.ok) {
+        hint.textContent = await A.describeError(res);
+        return;
+      }
+      const data = await res.json();
+
+      /* Pro Zeile einzeln nachschlagen statt einmal im Stapel: die Antwort ist
+         nach dem **normalisierten** Namen verschlüsselt, und den kennt nur der
+         Server. Ihn hier nachzubauen wäre die zweite Normalisierungsstelle,
+         die CLAUDE.md verbietet — die kostet Einträge, die nie wieder
+         getroffen werden. Ein paar kleine Anfragen sind der bessere Preis. */
+      await Promise.allSettled(offen.map((tr) => lookupRow(tr)));
+
+      hint.textContent =
+        `${data.classified} von ${data.requested} eingeordnet` +
+        (data.skipped ? `, ${data.skipped} standen schon im Wörterbuch` : "") +
+        (data.undecided ? `, ${data.undecided} offen geblieben` : "") +
+        ". Vorschläge stehen als Chip unter der Bezeichnung — Klick übernimmt sie.";
+    } catch (err) {
+      hint.textContent = `Einsortieren fehlgeschlagen: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $("classify").addEventListener("click", classifyUnknown);
 
   /* ---------- Start ----------------------------------------------------- */
 

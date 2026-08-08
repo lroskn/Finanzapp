@@ -50,6 +50,32 @@ class Settings(BaseSettings):
         ),
     )
 
+    anthropic_api_key: str = Field(
+        default="",
+        description=(
+            "Schlüssel für die Claude-API (Wörterbuch-Klassifizierung). "
+            "Leer = NoopClassifier, der Endpunkt antwortet mit 503 und alles "
+            "andere läuft unverändert weiter."
+        ),
+    )
+    classify_model: str = Field(
+        default="claude-haiku-4-5",
+        description=(
+            "Modell für die Klassifizierung. Haiku reicht für kurze "
+            "Textzuordnung; ein Fehlgriff landet ohnehin nur als unbestätigter "
+            "Vorschlag."
+        ),
+    )
+    classify_batch_size: int = Field(
+        default=50,
+        ge=1,
+        le=200,
+        description=(
+            "Bezeichnungen pro API-Aufruf. Größer heißt: der Systemprompt "
+            "amortisiert sich über mehr Positionen."
+        ),
+    )
+
     @field_validator("database_url")
     @classmethod
     def _require_async_driver(cls, v: str) -> str:

@@ -9,11 +9,14 @@ from app.models.product_alias import ORIGIN_MANUAL
 from app.schemas.alias import (
     AliasCreate,
     AliasOut,
+    ClassifyRequest,
+    ClassifyResponse,
     LookupOut,
     LookupResponse,
     SuggestionOut,
 )
 from app.services import aliases as service
+from app.services import classify as classify_service
 
 router = APIRouter(tags=["aliases"])
 
@@ -50,6 +53,44 @@ async def lookup(
             )
             for key, result in found.items()
         }
+    )
+
+
+@router.post(
+    "/aliases/classify",
+    response_model=ClassifyResponse,
+    summary="Unbekannte Bezeichnungen vom Sprachmodell einsortieren lassen",
+    description=(
+        "Schickt die Bezeichnungen, zu denen noch kein Wörterbucheintrag "
+        "existiert, an das Sprachmodell und schreibt die Antworten als "
+        "**Vorschläge** (`origin='llm'`, `confirmed_at=NULL`).\n\n"
+        "Ein Vorschlag setzt keine Kategorie: `lookup_many()` gibt "
+        "unbestätigte Einträge als Vorschlag zurück, nicht als exakten "
+        "Treffer. Bestätigt wird auf der Prüfseite, mit einem Klick.\n\n"
+        "Nach draußen gehen ausschließlich die Bezeichnungen und der "
+        "Händlername — kein Bild, kein Betrag, kein Zeitpunkt."
+    ),
+    responses={
+        503: {"description": "Kein ANTHROPIC_API_KEY gesetzt, Klassifizierung abgeschaltet"}
+    },
+)
+async def classify_aliases(payload: ClassifyRequest, session: SessionDep) -> ClassifyResponse:
+    try:
+        report = await classify_service.classify_unknown(
+            session, payload.names, merchant=payload.merchant
+        )
+    except classify_service.ClassifierUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+    return ClassifyResponse(
+        requested=report.requested,
+        skipped=report.skipped,
+        classified=report.classified,
+        undecided=report.undecided,
+        model=report.model,
+        results=[AliasOut.model_validate(a) for a in report.written],
     )
 
 

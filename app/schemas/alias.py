@@ -41,6 +41,36 @@ class LookupResponse(BaseModel):
     results: dict[str, LookupOut]
 
 
+class ClassifyRequest(BaseModel):
+    """Was die Prüfseite abschickt, wenn sie unbekannte Positionen einsortieren lässt."""
+
+    names: list[str] = Field(
+        min_length=1,
+        max_length=500,
+        description="Rohtexte vom Beleg. Bereits bekannte werden serverseitig übersprungen.",
+    )
+    merchant: str | None = Field(
+        default=None,
+        description="Hilft dem Modell — dieselbe Abkürzung bedeutet bei zwei "
+        "Händlern Verschiedenes. Es geht dabei nur der Name der Kette hinaus, "
+        "keine Filiale und kein Zeitpunkt.",
+    )
+
+
+class ClassifyResponse(BaseModel):
+    requested: int = Field(description="Bezeichnungen nach Normalisierung und Entdopplung.")
+    skipped: int = Field(description="Standen bereits im Wörterbuch, bestätigt oder nicht.")
+    classified: int = Field(description="Neue Vorschläge, geschrieben mit confirmed_at=NULL.")
+    undecided: int = Field(description="Das Modell wollte sich nicht festlegen.")
+    model: str | None = None
+    results: list[AliasOut] = Field(
+        default_factory=list,
+        description="Die geschriebenen Vorschläge. Sie lösen bewusst **nicht** "
+        "auf — bis jemand sie bestätigt, erscheinen sie auf der Prüfseite als "
+        "anklickbarer Vorschlag, nicht als gesetzte Kategorie.",
+    )
+
+
 class AliasCreate(BaseModel):
     raw_name: str = Field(min_length=1, description="Rohtext; wird serverseitig normalisiert.")
     category: str = Field(min_length=1)
