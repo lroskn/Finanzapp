@@ -72,6 +72,10 @@ async def classify_unknown(
     — auch einen unbestätigten. Ein zweiter Durchlauf über dieselben Belege
     kostet damit nichts, und ein bereits abgelehnter Vorschlag wird nicht
     stur neu erzeugt. Wer neu klassifizieren will, löscht den Eintrag.
+
+    ``merchant`` ist **nur ein Hinweis an das Modell** und wirkt zusätzlich auf
+    die Übersprung-Prüfung (ein händlerspezifischer Eintrag zählt als bekannt).
+    Geschrieben wird trotzdem global — siehe unten.
     """
     engine = classifier if classifier is not None else get_classifier()
     if engine.name == "noop":
@@ -112,7 +116,17 @@ async def classify_unknown(
             session,
             key,
             category,
-            merchant=merchant,
+            # Geschrieben wird **global**, obwohl der Händler als Hinweis
+            # mitging. Ein Eintrag gilt erst mal überall und wird nur dann
+            # händlerspezifisch, wenn wirklich eine Kollision auftaucht —
+            # dieselbe Regel, nach der die Prüfseite bestätigte Einträge
+            # anlegt (`merchant: null`).
+            #
+            # Andernfalls entstünde bei jedem Klick auf einen Vorschlag eine
+            # Karteileiche: das LLM schriebe (Lidl, X), der Mensch bestätigt
+            # über POST /api/aliases das globale (NULL, X), und die erste Zeile
+            # bliebe unbestätigt für immer in der Tabelle stehen.
+            merchant=None,
             origin=ORIGIN_LLM,
             confirmed=False,
         )

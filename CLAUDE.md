@@ -492,6 +492,13 @@ unbestätigten. Ein zweiter Durchlauf über dieselben Belege kostet damit nichts
 und ein bereits abgelehnter Vorschlag wird nicht stur neu erzeugt. Wer neu
 klassifizieren will, löscht den Eintrag.
 
+Der Händlername geht als Hinweis mit, der Eintrag wird aber **global**
+geschrieben (`merchant = NULL`) — dieselbe Regel, nach der die Prüfseite
+bestätigte Einträge anlegt. Schriebe der Klassifizierer händlerspezifisch,
+hinterließe jeder bestätigte Vorschlag eine Karteileiche: das Modell legt
+`(Lidl, X)` an, der Mensch bestätigt `(NULL, X)`, und die erste Zeile bliebe
+unbestätigt für immer stehen.
+
 Zugeordnet wird über den **normalisierten Namen, nicht über die Position** in
 der Antwort: ein Modell, das eine Zeile verschluckt, würde sonst alle folgenden
 Kategorien um eins verschieben, und das fiele nirgends auf.

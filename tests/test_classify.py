@@ -161,7 +161,16 @@ class TestClassifyUnknown:
 
         assert stub.seen_categories == ["Käse", "Obst"]
 
-    async def test_haendler_wird_durchgereicht(self, session) -> None:
+    async def test_haendler_ist_hinweis_aber_der_eintrag_wird_global(self, session) -> None:
+        """Der Händler geht ans Modell, nicht in die Zeile.
+
+        Ein Eintrag gilt erst mal überall und wird nur bei einer echten
+        Kollision händlerspezifisch — dieselbe Regel, nach der die Prüfseite
+        bestätigte Einträge anlegt. Sonst entstünde bei jedem Klick auf einen
+        Vorschlag eine Karteileiche: das LLM schreibt (ROSSMANN, TOM), der
+        Mensch bestätigt das globale (NULL, TOM), und die erste Zeile bliebe
+        unbestätigt für immer stehen.
+        """
         stub = StubClassifier({"TOM": "Kosmetik"})
 
         await service.classify_unknown(
@@ -169,8 +178,22 @@ class TestClassifyUnknown:
         )
 
         assert stub.seen_merchant == "ROSSMANN"
-        alias = await alias_service.resolve(session, "TOM.", merchant="ROSSMANN")
-        assert alias is not None and alias.merchant == "ROSSMANN"
+        alias = await alias_service.resolve(session, "TOM.")
+        assert alias is not None
+        assert alias.merchant is None
+        assert alias.category == "Kosmetik"
+
+    async def test_haendlerspezifischer_eintrag_zaehlt_als_bekannt(self, session) -> None:
+        """Wo ein Mensch schon eine Kollision aufgelöst hat, wird nicht gefragt."""
+        await alias_service.upsert(session, "TOM.", "Kosmetik", merchant="ROSSMANN")
+        stub = StubClassifier({"TOM": "Gemüse"})
+
+        report = await service.classify_unknown(
+            session, ["TOM."], merchant="ROSSMANN", classifier=stub
+        )
+
+        assert (report.skipped, report.classified) == (1, 0)
+        assert stub.calls == 0
 
     async def test_entdoppelt_und_normalisiert_vor_dem_aufruf(self, session) -> None:
         """Zweimal derselbe Artikel auf einem Bon ist ein Token wert, nicht zwei."""
