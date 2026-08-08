@@ -22,3 +22,9 @@ htmlcov/
 .idea/
 .DS_Store
 *.swp
+
+# Editor-Sicherungskopien. .env.example.save enthielt schon einmal einen
+# echten Schlüssel — solche Dateien dürfen gar nicht erst anfassbar sein.
+*.save
+*.bak
+*~

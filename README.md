@@ -717,6 +717,17 @@ Auf der Prüfseite gibt es dafür den Knopf **„Unbekannte einsortieren"**.
 Der Schritt braucht **keinen neuen Lesepfad**: er schreibt in
 `product_aliases`, und die Prüfseite fragt die Tabelle ohnehin ab.
 
+**Das Vokabular kommt von dir, nicht vom Modell.** Die Kategorienliste, die das
+`enum` der Modellantwort begrenzt, besteht nur aus **bestätigten** Einträgen —
+sonst setzte sich das Modell nach einem Lauf sein eigenes Vokabular und wäre
+beim nächsten darauf festgenagelt. Solange weniger als fünf bestätigte
+Kategorien existieren, darf es frei benennen; darunter schützt die Beschränkung
+nichts und verhindert nur jede Zuordnung.
+
+Praktisch heißt das für den Anfang: die ersten Vorschläge kommen frei benannt,
+du bestätigst per Klick, was passt — und ab der fünften bestätigten Kategorie
+hält sich das Modell an deine Liste.
+
 Größenordnung: rund **8 Cent pro 1000 Bezeichnungen** (Opus 5: 38 Cent), bei
 ~50 Namen pro Aufruf. Ein Haushalt produziert über die Lebensdauer der App ein
 paar hundert — die Kostenfrage entscheidet hier also nichts. Deshalb kein

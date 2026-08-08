@@ -352,3 +352,42 @@ class TestLookupMany:
     async def test_leere_eingabe(self, session) -> None:
         assert await aliases.lookup_many(session, []) == {}
         assert await aliases.lookup_many(session, ["..."]) == {}
+
+
+class TestKnownCategories:
+    """Das Vokabular, das die datalist füllt und das LLM-enum begrenzt."""
+
+    async def test_leer_ohne_eintraege(self, session) -> None:
+        assert await aliases.known_categories(session) == []
+
+    async def test_alphabetisch_und_entdoppelt(self, session) -> None:
+        await aliases.upsert(session, "GOUDA", "Käse")
+        await aliases.upsert(session, "BRIE", "Käse")
+        await aliases.upsert(session, "APFEL", "Obst")
+
+        assert await aliases.known_categories(session) == ["Käse", "Obst"]
+
+    async def test_unbestaetigte_zaehlen_nicht_mit(self, session) -> None:
+        """Sonst setzt sich das Modell sein eigenes Vokabular.
+
+        Ein LLM-Vorschlag legt eine Kategorie an, die niemand abgesegnet hat.
+        Zählte sie mit, wäre das Modell beim nächsten Durchlauf auf seine
+        eigenen Erfindungen festgenagelt — auch auf die falschen.
+        """
+        await aliases.upsert(session, "GOUDA", "Käse")
+        await aliases.upsert(
+            session, "HIMBEERE", "Marmelade", origin=ORIGIN_LLM, confirmed=False
+        )
+
+        assert await aliases.known_categories(session) == ["Käse"]
+
+    async def test_bestaetigen_nimmt_die_kategorie_auf(self, session) -> None:
+        """Der Klick auf der Prüfseite ist, was eine Kategorie amtlich macht."""
+        await aliases.upsert(
+            session, "HIMBEERE", "Joghurt", origin=ORIGIN_LLM, confirmed=False
+        )
+        assert await aliases.known_categories(session) == []
+
+        await aliases.upsert(session, "HIMBEERE", "Joghurt")
+
+        assert await aliases.known_categories(session) == ["Joghurt"]

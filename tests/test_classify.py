@@ -13,8 +13,13 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from app.llm.base import Classification, Classifier, NoopClassifier
-from app.llm.claude import ClaudeClassifier, _schema, _user_message
+from app.llm.base import Classification, Classifier, ClassifierError, NoopClassifier
+from app.llm.claude import (
+    MIN_VOCABULARY,
+    ClaudeClassifier,
+    _schema,
+    _user_message,
+)
 from app.models.product_alias import ORIGIN_LLM, ORIGIN_MANUAL, ProductAlias
 from app.services import aliases as alias_service
 from app.services import classify as service
@@ -228,13 +233,16 @@ class TestClassifyUnknown:
 # ---------------------------------------------------------------------------
 
 
+VOKABULAR = ["Backwaren", "Getränke", "Käse", "Obst", "Wurst"]  # genau MIN_VOCABULARY
+
+
 class TestSchema:
     def test_kategorien_werden_zum_enum(self) -> None:
         """Das Vokabular ist die Zusage, auf die sich der Rest verlässt."""
-        schema = _schema(["Käse", "Obst"])
+        schema = _schema(VOKABULAR)
         category = schema["properties"]["items"]["items"]["properties"]["category"]
 
-        assert category["anyOf"][0]["enum"] == ["Käse", "Obst"]
+        assert category["anyOf"][0]["enum"] == VOKABULAR
         assert {"type": "null"} in category["anyOf"]
 
     def test_leeres_woerterbuch_erlaubt_freie_benennung(self) -> None:
@@ -242,6 +250,19 @@ class TestSchema:
         category = _schema([])["properties"]["items"]["items"]["properties"]["category"]
 
         assert category == {"type": ["string", "null"]}
+
+    def test_duennes_woerterbuch_erlaubt_ebenfalls_freie_benennung(self) -> None:
+        """Eine Kategorie ist genauso unbrauchbar wie keine.
+
+        Der Fall aus dem ersten echten Durchlauf: das Wörterbuch kannte nur
+        "Käse", der Bon enthielt Ingwer — das enum ließ dem Modell nur `null`,
+        und der bezahlte Aufruf brachte nichts.
+        """
+        for anzahl in range(MIN_VOCABULARY):
+            category = _schema(VOKABULAR[:anzahl])["properties"]["items"]["items"][
+                "properties"
+            ]["category"]
+            assert category == {"type": ["string", "null"]}, f"bei {anzahl} Kategorien"
 
     def test_zusatzfelder_sind_verboten(self) -> None:
         """Structured Outputs verlangt additionalProperties: false."""
@@ -252,13 +273,20 @@ class TestSchema:
 
 class TestUserMessage:
     def test_haendler_nur_wenn_vorhanden(self) -> None:
-        assert "Händler: Lidl" in _user_message(["A"], ["Käse"], "Lidl")
-        assert "Händler" not in _user_message(["A"], ["Käse"], None)
+        assert "Händler: Lidl" in _user_message(["A"], VOKABULAR, "Lidl")
+        assert "Händler" not in _user_message(["A"], VOKABULAR, None)
 
     def test_bezeichnungen_und_vokabular_stehen_drin(self) -> None:
-        msg = _user_message(["BADEJUNGE SCH"], ["Käse", "Obst"], None)
+        msg = _user_message(["BADEJUNGE SCH"], VOKABULAR, None)
         assert "- Käse" in msg and "- Obst" in msg
         assert "BADEJUNGE SCH" in msg
+
+    def test_aufbauphase_zeigt_bisheriges_als_vorlage(self) -> None:
+        """Stil angleichen, ohne festzunageln."""
+        msg = _user_message(["Bio Ingwer"], ["Käse"], None)
+        assert "im Aufbau" in msg
+        assert "- Käse" in msg
+        assert "vergib eine neue" in msg
 
 
 def _response(items: list[dict], *, stop_reason: str = "end_turn") -> SimpleNamespace:
@@ -284,6 +312,28 @@ class FakeMessages:
         if isinstance(result, Exception):
             raise result
         return result
+
+
+def _api_fehler(message: str) -> Exception:
+    """Ein Fehler in der Form, die das SDK liefert: Meldung im ``body``."""
+    exc = RuntimeError(f"Error code: 400 - {{'error': {{'message': {message!r}}}}}")
+    exc.body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+    return exc
+
+
+def _mit_fake_client(monkeypatch, fake: FakeMessages, *, batch_size: int = 50):
+    """Klassifizierer, dessen SDK-Client durch ``fake`` ersetzt ist.
+
+    Greift am Import in ``classify()`` an, damit der echte Weg durch die
+    Stapelschleife und die Fehlerbehandlung läuft — genau die Logik, um die es
+    in diesen Tests geht.
+    """
+    import anthropic
+
+    monkeypatch.setattr(
+        anthropic, "AsyncAnthropic", lambda **kw: SimpleNamespace(messages=fake)
+    )
+    return ClaudeClassifier(api_key="x", model="claude-haiku-4-5", batch_size=batch_size)
 
 
 class TestClaudeClassifier:
@@ -320,9 +370,22 @@ class TestClaudeClassifier:
         fake = FakeMessages([_response([{"raw_name": "GOUDA", "category": "Erfunden"}])])
         c = ClaudeClassifier(api_key="x", model="claude-haiku-4-5")
 
-        results = await self._run(c, fake, ["GOUDA"], categories=["Käse"])
+        results = await self._run(c, fake, ["GOUDA"], categories=VOKABULAR)
 
         assert results == [Classification(raw_name="GOUDA", category=None)]
+
+    async def test_in_der_aufbauphase_bleibt_eine_neue_kategorie_stehen(self) -> None:
+        """Sonst wäre der Bootstrap-Zweig wirkungslos.
+
+        Bei dünnem Wörterbuch darf das Modell frei benennen — die Gegenprüfung
+        oben würde jede neue Kategorie sofort wieder verwerfen.
+        """
+        fake = FakeMessages([_response([{"raw_name": "Bio Ingwer", "category": "Gemüse"}])])
+        c = ClaudeClassifier(api_key="x", model="claude-haiku-4-5")
+
+        results = await self._run(c, fake, ["Bio Ingwer"], categories=["Käse"])
+
+        assert results == [Classification(raw_name="Bio Ingwer", category="Gemüse")]
 
     async def test_ablehnung_liefert_nichts_statt_zu_werfen(self) -> None:
         fake = FakeMessages([_response([], stop_reason="refusal")])
@@ -344,26 +407,39 @@ class TestClaudeClassifier:
         assert len(fake.requests) == 2
         assert [r.raw_name for r in results] == ["A", "B"]
 
-    async def test_ausfall_verliert_nur_diesen_stapel(self) -> None:
-        """Ein Fehler darf nichts kaputt machen — die Namen bleiben unbekannt."""
-        c = ClaudeClassifier(api_key="x", model="claude-haiku-4-5", batch_size=1)
+    async def test_teilausfall_verliert_nur_diesen_stapel(self, monkeypatch) -> None:
+        """Kommt wenigstens ein Stapel durch, sind die anderen nur unbekannt."""
         fake = FakeMessages(
             [RuntimeError("API weg"), _response([{"raw_name": "B", "category": "Käse"}])]
         )
+        c = _mit_fake_client(monkeypatch, fake, batch_size=1)
 
-        async def _chunk(client, chunk, categories, merchant):
-            return await ClaudeClassifier._classify_chunk(
-                c, SimpleNamespace(messages=fake), chunk, categories, merchant
-            )
-
-        out: list[Classification] = []
-        for name in ["A", "B"]:
-            try:
-                out.extend(await _chunk(None, [name], ["Käse"], None))
-            except Exception:
-                pass  # genau das fängt classify() selbst ab
+        out = await c.classify(["A", "B"], categories=["Käse"])
 
         assert [r.raw_name for r in out] == ["B"]
+
+    async def test_totalausfall_wirft_statt_leer_zurueckzugeben(self, monkeypatch) -> None:
+        """Der Fall „Guthaben leer" — und warum er nicht wie „nichts gefunden" aussehen darf.
+
+        Kam kein einziger Stapel durch, ist eine leere Liste eine Lüge: der
+        Aufrufer meldete „alles offen geblieben", als hätte sich das Modell
+        nicht festlegen wollen.
+        """
+        fehler = _api_fehler("Your credit balance is too low to access the Anthropic API.")
+        c = _mit_fake_client(monkeypatch, FakeMessages([fehler]), batch_size=50)
+
+        with pytest.raises(ClassifierError) as exc:
+            await c.classify(["A", "B"], categories=["Käse"])
+
+        # Die Meldung der API, nicht der Stacktrace: sie benennt den nächsten Schritt.
+        assert "credit balance is too low" in str(exc.value)
+
+    async def test_meldung_faellt_auf_den_str_zurueck(self, monkeypatch) -> None:
+        """Ohne verwertbaren Body bleibt immer noch etwas Lesbares übrig."""
+        c = _mit_fake_client(monkeypatch, FakeMessages([RuntimeError("Verbindung weg")]))
+
+        with pytest.raises(ClassifierError, match="Verbindung weg"):
+            await c.classify(["A"], categories=["Käse"])
 
     async def test_request_traegt_schema_und_modell(self) -> None:
         fake = FakeMessages([_response([])])

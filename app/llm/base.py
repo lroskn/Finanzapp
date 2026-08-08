@@ -23,6 +23,16 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 
+class ClassifierError(RuntimeError):
+    """Der Dienst war nicht erreichbar oder hat die Anfrage abgelehnt.
+
+    Ausdrücklich getrennt von „das Modell wusste es nicht": ein leeres Ergebnis
+    ist eine gültige Antwort, ein gescheiterter Aufruf ist keine. Beides in
+    denselben Zähler laufen zu lassen macht aus einem Kontostand-Problem eine
+    Meldung, die wie ein Modellurteil aussieht.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class Classification:
     """Ein Klassifizierungsergebnis.
@@ -56,9 +66,13 @@ class Classifier(Protocol):
         nichts anderes zurückkommen. Ist sie leer (frisches Wörterbuch), darf
         frei benannt werden — sonst wäre der erste Beleg nicht klassifizierbar.
 
-        Darf nicht werfen, wenn nur der Dienst ausfällt — dann eine leere Liste
-        zurückgeben. Eine gescheiterte Klassifizierung ist kein Datenverlust:
-        die Bezeichnung bleibt schlicht unbekannt, so wie vorher.
+        Fällt der Dienst bei **einem Teil** der Stapel aus, kommen die übrigen
+        Ergebnisse trotzdem zurück — eine gescheiterte Klassifizierung ist kein
+        Datenverlust, die Bezeichnung bleibt schlicht unbekannt.
+
+        Scheitert **jeder** Aufruf, ist ``ClassifierError`` zu werfen. Sonst
+        sähe ein Ausfall des Dienstes für den Aufrufer genauso aus wie ein
+        Modell, das sich bei jeder Bezeichnung nicht festlegen wollte.
         """
         ...
 

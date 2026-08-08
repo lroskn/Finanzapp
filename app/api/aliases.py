@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.deps import SessionDep
+from app.llm.base import ClassifierError
 from app.models.product_alias import ORIGIN_MANUAL
 from app.schemas.alias import (
     AliasCreate,
@@ -71,7 +72,10 @@ async def lookup(
         "Händlername — kein Bild, kein Betrag, kein Zeitpunkt."
     ),
     responses={
-        503: {"description": "Kein ANTHROPIC_API_KEY gesetzt, Klassifizierung abgeschaltet"}
+        502: {
+            "description": "Das Sprachmodell hat abgelehnt oder war nicht erreichbar"
+        },
+        503: {"description": "Kein ANTHROPIC_API_KEY gesetzt, Klassifizierung abgeschaltet"},
     },
 )
 async def classify_aliases(payload: ClassifyRequest, session: SessionDep) -> ClassifyResponse:
@@ -82,6 +86,15 @@ async def classify_aliases(payload: ClassifyRequest, session: SessionDep) -> Cla
     except classify_service.ClassifierUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    except ClassifierError as exc:
+        # Getrennt von 503: „nicht konfiguriert" und „Aufruf gescheitert" sind
+        # zwei verschiedene nächste Schritte. Die Meldung der API geht
+        # unverändert mit — bei leerem Guthaben oder falschem Schlüssel steht
+        # dort genau das, und sonst rät man auf der Prüfseite.
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Sprachmodell nicht erreichbar: {exc}",
         ) from exc
 
     return ClassifyResponse(

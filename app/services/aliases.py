@@ -339,13 +339,27 @@ async def upsert(
 
 
 async def known_categories(session: AsyncSession) -> list[str]:
-    """Alle bereits vergebenen Kategorien, alphabetisch.
+    """Das Kategorienvokabular, alphabetisch — **nur aus bestätigten Einträgen**.
 
-    Nur als Eingabehilfe gedacht: die Prüfseite bietet sie in einer
-    ``datalist`` an. Es ist kein Pflichtvokabular — wer etwas Neues tippt,
-    legt damit eine neue Kategorie an.
+    Zwei Aufrufer, dieselbe Erwartung: die Prüfseite bietet die Liste als
+    ``datalist`` an, und die LLM-Klassifizierung macht daraus das ``enum``, das
+    die Modellantwort begrenzt. Beide wollen wissen, welche Kategorien es
+    *gibt* — und das entscheidet ein Mensch, nicht das Modell.
+
+    Zählte man unbestätigte Einträge mit, setzte sich das Modell nach einem
+    einzigen Durchlauf sein eigenes Vokabular und wäre beim nächsten Mal darauf
+    festgenagelt. Genau so ist es hier passiert: aus fünf Vorschlägen wurden
+    fünf Kategorien, darunter eine falsche, und keine davon hatte jemand
+    abgesegnet.
+
+    Es bleibt kein Pflichtvokabular für Menschen — wer auf der Prüfseite etwas
+    Neues tippt, legt damit eine neue Kategorie an und bestätigt sie im selben
+    Zug.
     """
     rows = await session.scalars(
-        select(ProductAlias.category).distinct().order_by(ProductAlias.category)
+        select(ProductAlias.category)
+        .where(ProductAlias.confirmed_at.is_not(None))
+        .distinct()
+        .order_by(ProductAlias.category)
     )
     return list(rows)

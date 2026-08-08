@@ -29,13 +29,49 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
-from app.llm.base import Classification
+from app.llm.base import Classification, ClassifierError
 
 log = logging.getLogger(__name__)
+
+
+def _reason(exc: Exception) -> str:
+    """Die Meldung der API herausziehen, statt den Stacktrace weiterzureichen.
+
+    Das SDK verpackt sie in ``APIStatusError.body``; steht dort nichts
+    Brauchbares, bleibt der ``str`` der Ausnahme. Diese Zeichenkette landet
+    unverändert auf der Prüfseite — sie muss den nächsten Schritt benennen
+    („Guthaben aufladen", „Schlüssel prüfen"), nicht die Aufrufkette.
+    """
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        error = body.get("error")
+        if isinstance(error, dict) and error.get("message"):
+            return str(error["message"])
+    return str(exc)
 
 # Ohne Denken: die Aufgabe ist eine Zuordnung pro Zeile, kein mehrstufiges
 # Schlussfolgern. Auf Haiku 4.5 gibt es adaptives Denken ohnehin nicht.
 MAX_TOKENS = 4096
+
+# Ab wie vielen bekannten Kategorien die Auswahl als abgeschlossenes Vokabular
+# gilt. Darunter darf das Modell frei benennen.
+#
+# Der Zweck des enum ist, Beinahe-Duplikate zu einer *bestehenden* Kategorie zu
+# verhindern ("Käse" / "Käseprodukte"). Solange kaum etwas dasteht, gibt es
+# nichts zu duplizieren — die Beschränkung kostet dann alles und schützt
+# nichts: bei einer einzigen bekannten Kategorie bleibt dem Modell für jede
+# Bezeichnung, die nicht zufällig hineinpasst, nur `null`. Genau so ist der
+# erste echte Durchlauf hier ausgegangen: ein Wörterbuch mit "Käse", ein Bon
+# mit Ingwer, null Treffer und ein bezahlter Aufruf für nichts.
+#
+# Die Zahl ist eine Setzung, keine Messung. Sie muss nur klein genug sein, um
+# den Einstieg nicht zu blockieren, und groß genug, dass ein Vokabular schon
+# eines ist.
+MIN_VOCABULARY = 5
+
+
+def _is_closed_vocabulary(categories: Sequence[str]) -> bool:
+    return len(categories) >= MIN_VOCABULARY
 
 SYSTEM_PROMPT = """\
 Du ordnest Artikelbezeichnungen von deutschen Kassenbons Warenkategorien zu.
@@ -82,15 +118,24 @@ class ClaudeClassifier:
 
         client = AsyncAnthropic(api_key=self.api_key)
         out: list[Classification] = []
+        last_error: Exception | None = None
 
         for start in range(0, len(names), self.batch_size):
             chunk = list(names[start : start + self.batch_size])
             try:
                 out.extend(await self._classify_chunk(client, chunk, categories, merchant))
-            except Exception:
+            except Exception as exc:
                 # Ein Ausfall darf nichts kaputt machen: die Bezeichnungen
                 # dieses Stapels bleiben schlicht unbekannt, so wie vorher.
+                last_error = exc
                 log.exception("Klassifizierung von %d Bezeichnungen fehlgeschlagen", len(chunk))
+
+        if last_error is not None and not out:
+            # Kein einziger Stapel kam durch. Das still als „nichts gefunden"
+            # zurückzugeben, verwandelt einen leeren Kontostand oder einen
+            # falschen Schlüssel in eine Meldung, die wie ein Modellurteil
+            # aussieht — der Aufrufer bekäme 200 und „alles offen geblieben".
+            raise ClassifierError(_reason(last_error)) from last_error
 
         return out
 
@@ -120,7 +165,10 @@ class ClaudeClassifier:
             return []
 
         payload = json.loads(text)
-        allowed = set(categories)
+        # Nur gegenprüfen, wenn das Vokabular überhaupt abgeschlossen ist. In
+        # der Aufbauphase sind neue Namen der Zweck der Übung — sie hier zu
+        # verwerfen machte den Bootstrap-Zweig wirkungslos.
+        allowed = set(categories) if _is_closed_vocabulary(categories) else None
         results: list[Classification] = []
         for item in payload.get("items", []):
             raw_name = str(item.get("raw_name", "")).strip()
@@ -129,7 +177,7 @@ class ClaudeClassifier:
                 continue
             # Gegenprüfung trotz enum im Schema: das Vokabular ist die eine
             # Zusage, auf die sich der Rest der App verlässt.
-            if category is not None and allowed and category not in allowed:
+            if category is not None and allowed is not None and category not in allowed:
                 log.warning("Kategorie %r nicht im Vokabular, verworfen", category)
                 category = None
             results.append(Classification(raw_name=raw_name, category=category))
@@ -149,13 +197,12 @@ def _schema(categories: Sequence[str]) -> dict[str, Any]:
 
     Die Kategorien stehen als ``enum`` drin und sind damit die einzige
     zulässige Ausgabe — das verhindert wuchernde Beinahe-Duplikate ("Käse",
-    "Käseprodukte", "Milchprodukte/Käse"). Neue Kategorien legt weiterhin ein
-    Mensch an, indem er auf der Prüfseite etwas Neues tippt.
+    "Käseprodukte", "Milchprodukte/Käse"). Neue Kategorien legt dann nur noch
+    ein Mensch an, indem er auf der Prüfseite etwas Neues tippt.
 
-    Bei leerer Liste (frisches Wörterbuch) fällt die Beschränkung weg, sonst
-    wäre der allererste Beleg nicht klassifizierbar.
+    Unterhalb von ``MIN_VOCABULARY`` fällt die Beschränkung weg — siehe dort.
     """
-    if categories:
+    if _is_closed_vocabulary(categories):
         category_schema: dict[str, Any] = {
             "anyOf": [
                 {"type": "string", "enum": list(categories)},
@@ -193,8 +240,18 @@ def _user_message(names: list[str], categories: Sequence[str], merchant: str | N
         # Rossmann etwas anderes als bei REWE. Es geht dabei nur der Name der
         # Kette raus, keine Filiale und kein Zeitpunkt.
         parts.append(f"Händler: {merchant}")
-    if categories:
+    if _is_closed_vocabulary(categories):
         parts.append("Erlaubte Kategorien:\n" + "\n".join(f"- {c}" for c in categories))
+    elif categories:
+        # Aufbauphase: das Bestehende als Vorlage zeigen, damit sich der Stil
+        # angleicht, aber nicht darauf festnageln.
+        parts.append(
+            "Das Wörterbuch ist noch im Aufbau. Bisher vergeben:\n"
+            + "\n".join(f"- {c}" for c in categories)
+            + "\n\nBenutze diese, wo sie passen. Wo nicht, vergib eine neue kurze, "
+            "allgemeine deutsche Warenkategorie im selben Stil (Singular, ein Wort "
+            "wenn möglich)."
+        )
     else:
         parts.append(
             "Es gibt noch keine Kategorien. Vergib kurze, allgemeine deutsche "

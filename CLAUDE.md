@@ -473,9 +473,7 @@ Drei Entscheidungen im Adapter (`app/llm/claude.py`):
 - **Structured Outputs** (`output_config.format`) statt Parsen. Die bekannten
   Kategorien stehen als `enum` im Schema und begrenzen die Ausgabe auf das
   bestehende Vokabular; das verhindert Beinahe-Duplikate wie „Käse" /
-  „Käseprodukte". Neue Kategorien legt weiterhin ein Mensch an. Bei leerem
-  Wörterbuch fällt die Beschränkung weg, sonst wäre der erste Beleg nicht
-  klassifizierbar.
+  „Käseprodukte". Neue Kategorien legt weiterhin ein Mensch an.
 - **Kein Prompt-Caching.** Die Mindestlänge für einen cachebaren Prefix ist
   modellabhängig und bei Haiku 4.5 mit 4096 Token die höchste im Feld (Opus 5:
   512). Dieser Systemprompt ist ein Bruchteil davon — ein `cache_control` täte
@@ -484,6 +482,27 @@ Drei Entscheidungen im Adapter (`app/llm/claude.py`):
 
 Die Batch-API ist bewusst **nicht** benutzt: 50 % Rabatt auf einen zweistelligen
 Cent-Betrag rechtfertigen kein Polling und keine `custom_id`-Zuordnung.
+
+### Das Vokabular kommt von Menschen, nicht vom Modell
+
+Zwei Regeln, die zusammengehören und beide aus dem ersten echten Durchlauf
+stammen:
+
+- `known_categories()` zählt **nur bestätigte** Einträge. Sonst setzt sich das
+  Modell nach einem einzigen Lauf sein eigenes Vokabular und ist beim nächsten
+  Mal darauf festgenagelt — gemessen: aus fünf Vorschlägen wurden fünf
+  Kategorien, darunter ein falsches „Marmelade" für einen Joghurt, und keine
+  davon hatte je ein Mensch abgesegnet.
+- Unterhalb von `MIN_VOCABULARY` (5) fällt die `enum`-Beschränkung weg. Der
+  Zweck des `enum` ist, Duplikate zu *bestehenden* Kategorien zu verhindern;
+  solange kaum etwas dasteht, gibt es nichts zu duplizieren und die
+  Beschränkung kostet alles: bei einer einzigen bekannten Kategorie bleibt dem
+  Modell für jede Bezeichnung, die nicht zufällig hineinpasst, nur `null`.
+  Genau so ging der erste Durchlauf aus — Wörterbuch „Käse", Bon mit Ingwer,
+  null Treffer, ein bezahlter Aufruf für nichts.
+
+Die Schleife schließt sich damit: das Modell schlägt vor, der Mensch bestätigt,
+und **das Bestätigte** wird zum Vokabular für den nächsten Lauf.
 
 ### Was übersprungen wird
 
