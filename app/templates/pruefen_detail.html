@@ -106,7 +106,12 @@
         <div class="toolbar">
           <button type="button" id="add-row">Position hinzufügen</button>
           <button type="button" id="add-rest">Restbetrag als Position</button>
+          <button type="button" id="reload-ocr" title="Verwirft die Tabelle und übernimmt den Vorschlag aus dem Belegbild neu">
+            Vorschlag neu laden
+          </button>
         </div>
+
+        <p class="hint" id="ocr-hint" hidden></p>
 
         <div class="totals" id="totals">
           <span>Positionen: <strong id="sum-items">0,00 €</strong></span>
@@ -296,22 +301,34 @@
 
     const result = Object.values(data.results)[0];
     if (!result) return;
+    applyLookup(tr, result.exact ? result.exact.category : null, result.suggestions || []);
+  }
 
-    if (result.exact) {
+  /* Ein Treffer, egal woher: aus dem Einzelnachschlag oben oder aus
+     /api/receipts/…/lines, das den ganzen Beleg in einem Rutsch auflöst.
+     Bewusst dieselbe Funktion — sonst driften die beiden Wege auseinander,
+     und der Unterschied zwischen "exakt" und "Vorschlag" ist genau der, an
+     dem hier alles hängt. */
+  function applyLookup(tr, category, suggestions) {
+    const f = rowFields(tr);
+    f.chips.hidden = true;
+    f.chips.innerHTML = "";
+
+    if (category) {
       // Exakter Treffer setzt die Kategorie. Nichts zu lernen, das steht schon drin.
       f.category.dataset.fromExact = "1";
-      f.category.value = result.exact.category;
+      f.category.value = category;
       f.learn.checked = false;
       f.chips.hidden = false;
-      f.chips.innerHTML = `<span class="chip exact">✓ ${escapeHtml(result.exact.category)}</span>`;
+      f.chips.innerHTML = `<span class="chip exact">✓ ${escapeHtml(category)}</span>`;
       recalc();
       return;
     }
 
     // Unscharfe Treffer sind ausdrücklich Vorschläge: anklickbar, nicht gesetzt.
-    if (!result.suggestions.length) return;
+    if (!suggestions.length) return;
     f.chips.hidden = false;
-    for (const s of result.suggestions) {
+    for (const s of suggestions) {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "chip";
@@ -533,12 +550,96 @@
     }
   });
 
+  /* ---------- Vorschlag aus dem Belegbild -------------------------------- */
+
+  /* Vorbefüllen statt vorsichtig anbieten — und zwar deshalb, weil die
+     Summenklammer schon existiert: Positionen müssen sich exakt auf die
+     Belegsumme addieren, sonst antwortet der Buchungs-Endpunkt mit 422. Ein
+     Parser, der sich verzählt, kommt hier also nicht stumm durch, und die
+     Differenz steht live unter der Tabelle. Zurückhaltung würde nichts
+     schützen, sie würde nur Tipparbeit erzeugen.
+
+     Das Gutschrift-Häkchen bleibt trotzdem eine Entscheidung: gesetzt wird es
+     nur, wo ein Minus gedruckt stand oder wo die Summe ohne es nicht aufgeht. */
+
+  async function loadProposal({ silent = false } = {}) {
+    const hint = $("ocr-hint");
+    if (!A.hasToken()) return false;
+
+    let data;
+    try {
+      const res = await A.api(`/api/receipts/${ATTACHMENT_ID}/lines`);
+      if (!res.ok) {
+        if (!silent) { hint.hidden = false; hint.textContent = await A.describeError(res); }
+        return false;
+      }
+      data = await res.json();
+    } catch (err) {
+      if (!silent) { hint.hidden = false; hint.textContent = `Vorschlag nicht ladbar: ${err.message}`; }
+      return false;
+    }
+
+    if (!data.parsed || !data.lines.length) {
+      hint.hidden = false;
+      hint.textContent = data.parsed
+        ? "Im Belegbild wurden keine Positionen erkannt — bitte von Hand erfassen."
+        : `Für diesen Beleg liegt kein OCR-Ergebnis vor (Status ${data.ocr_status}).`;
+      return false;
+    }
+
+    // restoring sperrt saveDraft, solange die Tabelle im Umbau ist — sonst
+    // schriebe jede einzelne eingefügte Zeile einen halben Entwurf weg.
+    restoring = true;
+    $("items").innerHTML = "";
+
+    if (data.merchant && !$("merchant").value.trim()) $("merchant").value = data.merchant;
+    if (data.total_cents !== null && !$("amount").value.trim()) {
+      $("amount").value = A.centsToInput(data.total_cents);
+    }
+
+    for (const line of data.lines) {
+      const tr = addRow({
+        name: line.raw_name,
+        qty: line.qty === null ? "" : String(line.qty).replace(".", ","),
+        unit: line.unit_price_cents === null ? "" : A.centsToInput(line.unit_price_cents),
+        total: A.centsToInput(line.total_cents),
+        credit: line.credit,
+      });
+      // Der Betrag steht auf dem Bon; Menge × Einzelpreis darf ihn nicht
+      // nachträglich überschreiben.
+      rowFields(tr).total.dataset.manual = "1";
+      applyLookup(tr, line.category, line.suggestions || []);
+    }
+
+    restoring = false;
+
+    const teile = [`${data.lines.length} Positionen aus dem Belegbild übernommen`];
+    if (data.merchant) teile.push(`Händler „${data.merchant}"`);
+    if (!data.total_confident) {
+      teile.push("die erkannte Belegsumme geht nicht auf — bitte Summe und Zeilen prüfen");
+    }
+    hint.hidden = false;
+    hint.textContent = `${teile.join(" · ")}.`;
+
+    recalc();
+    return true;
+  }
+
+  $("reload-ocr").addEventListener("click", () => loadProposal());
+
+
   /* ---------- Start ----------------------------------------------------- */
 
-  if (!restoreDraft()) {
+  if (restoreDraft()) {
+    recalc();
+  } else {
+    // Kein Entwurf: der Vorschlag darf ungefragt herein. Ein vorhandener
+    // Entwurf ist dagegen Handarbeit und wird nie überschrieben — dafür gibt
+    // es den Knopf.
     for (let i = 0; i < 3; i++) addRow();
+    recalc();
+    loadProposal({ silent: true });
   }
-  recalc();
 })();
 </script>
 {% endblock %}

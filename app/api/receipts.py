@@ -11,10 +11,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import SessionDep, SettingsDep
 from app.models.attachment import Attachment
 from app.ocr.tasks import process_attachment
+from app.schemas.alias import AliasOut, SuggestionOut
 from app.schemas.expense import ExpenseOut
-from app.schemas.receipt import AttachmentOut, ReceiptBookingCreate, ReceiptUploadResponse
+from app.schemas.receipt import (
+    AttachmentOut,
+    ReceiptBookingCreate,
+    ReceiptLineOut,
+    ReceiptLinesResponse,
+    ReceiptUploadResponse,
+)
+from app.services import aliases as alias_service
 from app.services import booking as booking_service
 from app.services import receipts as service
+from app.services import receipt_lines as parser
 from app.services.retention import cleanup_receipt_files_task
 
 router = APIRouter(tags=["receipts"])
@@ -107,6 +116,71 @@ async def receipt_image(attachment_id: uuid.UUID, session: SessionDep) -> FileRe
         media_type=attachment.mime_type or "application/octet-stream",
         # inline statt Download, damit der Blob im <img> landet.
         content_disposition_type="inline",
+    )
+
+
+@router.get(
+    "/receipts/{attachment_id}/lines",
+    response_model=ReceiptLinesResponse,
+    summary="Positionsvorschläge aus dem OCR-Ergebnis",
+    description=(
+        "Rechnet `ocr_raw` in Belegpositionen um und schlägt sie im Wörterbuch "
+        "nach. Wird bei jedem Aufruf neu gerechnet und nirgends gespeichert.\n\n"
+        "Vorschläge, keine Buchung: die Summenklammer beim Buchen "
+        "(`sum(line_items) == amount_cents`, sonst 422) gilt unverändert, ein "
+        "Parser, der sich verzählt, kommt also nicht stumm durch."
+    ),
+    responses={404: {"description": "Beleg nicht gefunden"}},
+)
+async def receipt_lines(attachment_id: uuid.UUID, session: SessionDep) -> ReceiptLinesResponse:
+    attachment = await _load_attachment(session, attachment_id)
+
+    parsed = parser.parse_raw(attachment.ocr_raw)
+    if parsed is None:
+        # Kein OCR gelaufen oder ein Rohformat, das diese Version nicht liest.
+        # Beides ist ein gültiger Zustand — die Prüfseite füllt dann von Hand.
+        return ReceiptLinesResponse(
+            attachment_id=attachment.id, ocr_status=attachment.ocr_status, parsed=False
+        )
+
+    # Ein SELECT für den ganzen Beleg statt einer Rundreise pro Zeile. Genau
+    # dafür gibt es lookup_many() — die Prüfseite löst hier 8 bis 25 Positionen
+    # auf einmal auf.
+    found = await alias_service.lookup_many(
+        session, [line.raw_name for line in parsed.lines], merchant=parsed.merchant
+    )
+
+    lines: list[ReceiptLineOut] = []
+    for line in parsed.lines:
+        result = found.get(alias_service.normalize(line.raw_name))
+        lines.append(
+            ReceiptLineOut(
+                raw_name=line.raw_name,
+                total_cents=line.total_cents,
+                credit=line.credit,
+                qty=line.qty,
+                unit_price_cents=line.unit_price_cents,
+                position=line.position,
+                # Nur der exakte Treffer setzt die Kategorie. Ein unscharfer
+                # bleibt Vorschlag: eine falsche unscharfe Zuordnung
+                # kategorisiert still falsch, einen Nicht-Treffer sieht man.
+                category=result.exact.category if result and result.exact else None,
+                suggestions=[
+                    SuggestionOut(alias=AliasOut.model_validate(s.alias), score=s.score)
+                    for s in (result.suggestions if result else ())
+                ],
+            )
+        )
+
+    return ReceiptLinesResponse(
+        attachment_id=attachment.id,
+        ocr_status=attachment.ocr_status,
+        parsed=True,
+        merchant=parsed.merchant,
+        total_cents=parsed.total_cents,
+        total_confident=parsed.total_confident,
+        slope_deg=parsed.slope_deg,
+        lines=lines,
     )
 
 

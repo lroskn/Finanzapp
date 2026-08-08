@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.alias import SuggestionOut
 from app.schemas.common import as_utc
 from app.schemas.expense import LineItemIn
 
@@ -30,6 +32,63 @@ class AttachmentOut(BaseModel):
 
 class ReceiptUploadResponse(BaseModel):
     attachments: list[AttachmentOut]
+
+
+class ReceiptLineOut(BaseModel):
+    """Eine vorgeschlagene Position, samt Wörterbuch-Auflösung."""
+
+    raw_name: str = Field(description="Der Text vom Beleg, unverändert wie gedruckt.")
+    total_cents: int = Field(
+        description="Der **gedruckte** Betrag, immer positiv. Nicht die signierte "
+        "Buchungssumme — die entsteht erst aus `credit`."
+    )
+    credit: bool = Field(
+        description="Vorschlag für das Gutschrift-Häkchen. Kommt aus einem "
+        "gedruckten Minus oder daraus, dass die Positionen sonst nicht auf die "
+        "Endsumme aufgehen. Bleibt eine Entscheidung des Menschen."
+    )
+    qty: Decimal | None = None
+    unit_price_cents: int | None = None
+    position: int
+
+    category: str | None = Field(
+        default=None,
+        description="Kategorie aus einem **exakten** Wörterbuchtreffer. Unscharfe "
+        "Treffer setzen sie nicht, die stehen in `suggestions`.",
+    )
+    suggestions: list[SuggestionOut] = Field(default_factory=list)
+
+
+class ReceiptLinesResponse(BaseModel):
+    """Was die Prüfseite braucht, um die Tabelle vorzubefüllen.
+
+    Wird bei jedem Aufruf frisch aus ``ocr_raw`` gerechnet und nirgends
+    gespeichert: ``ocr_raw`` bleibt dauerhaft, die Ableitung ist damit immer
+    reproduzierbar — und ein gespeichertes Ergebnis wäre ein Zwischenzustand,
+    der in Listen und Summen nichts verloren hat.
+    """
+
+    attachment_id: uuid.UUID
+    ocr_status: str
+    parsed: bool = Field(
+        description="False heißt: es gibt kein lesbares `ocr_raw` (kein OCR "
+        "gelaufen oder ein älteres Rohformat). Kein Fehler — die App läuft "
+        "auch ganz ohne OCR-Dienst."
+    )
+    merchant: str | None = Field(
+        default=None, description="Aus dem Bon-Kopf geraten. Vorbelegung, kein Fakt."
+    )
+    total_cents: int | None = Field(
+        default=None, description="Die gedruckte Endsumme, positiv."
+    )
+    total_confident: bool = Field(
+        default=False,
+        description="True, wenn die Positionen exakt auf `total_cents` aufgehen.",
+    )
+    slope_deg: float = Field(
+        default=0.0, description="Erkannte Schräglage des Bons in Grad. Diagnose."
+    )
+    lines: list[ReceiptLineOut] = Field(default_factory=list)
 
 
 class ReceiptBookingCreate(BaseModel):
