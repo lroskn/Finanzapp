@@ -281,6 +281,44 @@ class TestLookupMany:
         assert len(treffer.suggestions) == 1
         assert treffer.suggestions[0].alias.category == "Käse"
 
+    async def test_unbestaetigter_eintrag_loest_nicht_auf(self, session) -> None:
+        """Unbestätigt heißt Vorschlag — auch bei exakt gleicher Schreibweise.
+
+        Der Fall, den die LLM-Klassifizierung erzeugt: ein Eintrag steht mit
+        dem richtigen Schlüssel in der Tabelle, aber kein Mensch hat ihn
+        abgesegnet. Ohne diese Trennung setzte die Prüfseite die Kategorie und
+        zeigte das grüne Häkchen, als wäre sie bestätigt.
+        """
+        await aliases.upsert(
+            session, "BADEJUNGE SCH.", "Käse", origin=ORIGIN_LLM, confirmed=False
+        )
+
+        treffer = (await aliases.lookup_many(session, ["BADEJUNGE SCH."]))["BADEJUNGE SCH"]
+
+        assert not treffer.is_resolved
+        assert treffer.exact is None
+        # Er verschwindet aber nicht: die unscharfe Suche findet ihn mit
+        # Ähnlichkeit 1,0 wieder und die Prüfseite bietet ihn zum Klicken an.
+        assert len(treffer.suggestions) == 1
+        assert treffer.suggestions[0].alias.category == "Käse"
+        assert treffer.suggestions[0].alias.confirmed_at is None
+        assert treffer.suggestions[0].score == pytest.approx(1.0)
+
+    async def test_bestaetigung_macht_aus_dem_vorschlag_eine_aufloesung(self, session) -> None:
+        await aliases.upsert(
+            session, "BADEJUNGE SCH.", "Käse", origin=ORIGIN_LLM, confirmed=False
+        )
+        assert not (await aliases.lookup_many(session, ["BADEJUNGE SCH."]))[
+            "BADEJUNGE SCH"
+        ].is_resolved
+
+        # Der Klick auf der Prüfseite: derselbe Eintrag, jetzt von Hand bestätigt.
+        await aliases.upsert(session, "BADEJUNGE SCH.", "Käse")
+
+        treffer = (await aliases.lookup_many(session, ["BADEJUNGE SCH."]))["BADEJUNGE SCH"]
+        assert treffer.is_resolved
+        assert treffer.exact is not None and treffer.exact.category == "Käse"
+
     async def test_unbekanntes_bleibt_leer(self, session) -> None:
         treffer = (await aliases.lookup_many(session, ["ZAHNPASTA"]))["ZAHNPASTA"]
 

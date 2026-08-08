@@ -135,10 +135,11 @@ class Suggestion:
 class Lookup:
     """Ergebnis für eine Belegposition.
 
-    ``exact`` setzt die Kategorie. ``suggestions`` tut das ausdrücklich
-    **nicht** — Vorschläge gehören auf die Prüfseite und warten auf einen
-    Klick. Eine falsche unscharfe Zuordnung kategorisiert still falsch, und
-    still ist hier das Problem: einen Nicht-Treffer siehst du sofort.
+    ``exact`` setzt die Kategorie und ist deshalb **immer bestätigt**.
+    ``suggestions`` setzt ausdrücklich nichts — Vorschläge gehören auf die
+    Prüfseite und warten auf einen Klick. Eine falsche Zuordnung kategorisiert
+    still falsch, und still ist hier das Problem: einen Nicht-Treffer siehst du
+    sofort.
     """
 
     key: str
@@ -220,12 +221,22 @@ async def lookup_many(
     Unscharf gesucht wird **nur** für Positionen ohne exakten Treffer. Das
     begrenzt sich von selbst: anfangs fehlt vieles, aber das Wörterbuch ist
     klein; später ist es groß, aber es fehlt kaum noch etwas.
+
+    **Unbestätigt heißt Vorschlag, auch bei exakter Schreibweise.** Ein Eintrag
+    mit ``confirmed_at IS NULL`` ist genau das, was CLAUDE.md unter „Vorschlag"
+    versteht — er kommt hier deshalb nicht als ``exact`` zurück, sondern fällt
+    in die unscharfe Suche und erscheint dort als Vorschlag mit Ähnlichkeit 1,0
+    (``similarity(x, x)`` ist auch bei kurzen Namen exakt 1). Ohne diese
+    Trennung setzte eine LLM-Vermutung die Kategorie so, als hätte ein Mensch
+    sie abgesegnet — und das ist der stille Fehler, den das ganze
+    Bestätigungskonzept verhindern soll.
     """
     keys = {key for key in (normalize(name) for name in raw_names) if key}
     if not keys:
         return {}
 
-    exact = await resolve_many(session, keys, merchant=merchant)
+    resolved = await resolve_many(session, keys, merchant=merchant)
+    exact = {key: alias for key, alias in resolved.items() if alias.confirmed_at is not None}
 
     misses = keys - exact.keys()
     suggestions = (
@@ -334,5 +345,7 @@ async def known_categories(session: AsyncSession) -> list[str]:
     ``datalist`` an. Es ist kein Pflichtvokabular — wer etwas Neues tippt,
     legt damit eine neue Kategorie an.
     """
-    rows = await session.scalars(select(ProductAlias.category).distinct().order_by(ProductAlias.category))
+    rows = await session.scalars(
+        select(ProductAlias.category).distinct().order_by(ProductAlias.category)
+    )
     return list(rows)
