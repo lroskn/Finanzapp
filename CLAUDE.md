@@ -131,6 +131,67 @@ Bild von der Platte fliegt; `file_deleted_at` hält fest, wann. `ocr_raw`,
 `sha256` und alle `line_items` bleiben **dauerhaft** erhalten — die Bilddatei
 ist wegwerfbar, das Extraktionsergebnis nicht.
 
+## Kategorie und Warengruppe
+
+Die Spalte `category` gibt es zweimal im Datenmodell und sie meint zwei
+verschiedene Dinge. Die Oberfläche hat dafür **zwei Wörter**, und die werden
+nie vermischt:
+
+| | **Kategorie** | **Warengruppe** |
+| --------- | ----------------------- | ------------------------- |
+| Frage     | Was war das für ein Einkauf? | Was ist `BADEJUNGE SCH.`? |
+| Antwort   | `Lebensmittel`          | `Käse`                    |
+| Hängt an  | der ganzen Buchung      | einer einzelnen Position  |
+| Spalte    | `transactions.category` | `line_items.category`, `product_aliases.category` |
+| Vokabular | `app/services/categories.py` | `product_aliases`, per Hand gewachsen |
+| Code      | `app/services/categories.py` | `app/services/aliases.py` |
+
+**Beide Spalten heißen in der DB `category`.** Das ist kein Versehen und wird
+auch nicht per Migration repariert: Code und API sind englisch, die Labels
+deutsch — genau wie `merchant`/„Händler" oder `payment_method`/„Zahlart". Wer im
+Code arbeitet, hält die Ebenen am *Tabellennamen* auseinander, nicht am
+Spaltennamen. Ein Rename hieße API-Bruch für null Gewinn.
+
+Der Grund für die Trennung der Vokabulare ist nicht Ordnungsliebe:
+`aliases.known_categories()` füttert nicht nur eine `datalist`, sondern auch das
+`enum` der LLM-Klassifizierung. Stünde `Lebensmittel` darin, böte das Modell es
+für einzelne Bonzeilen an — ein Wert, der für eine Position nie richtig ist und
+den aus der Tabelle niemand mehr entfernt.
+
+> Im Prompt und in den Docstrings der Alias- und LLM-Schicht steht weiterhin
+> „Kategorie", wo Warengruppen gemeint sind. Das ist bewusst nicht
+> nachgezogen — der Prompt ist gegen echte Modellantworten eingestellt, und ein
+> Wort darin zu tauschen ändert Verhalten, das gemessen wurde.
+
+### Kategorie (Buchungsebene)
+
+`transactions.category` ist Freitext mit `datalist`, gefüllt aus
+`BASE_CATEGORIES` **plus allem, was schon vergeben ist** — wer etwas Neues
+tippt, hat es damit angelegt. Eine Kategorienverwaltung gibt es weiterhin nicht
+(siehe „Bewusst nicht gebaut"), und sie wird hier auch nicht durch die
+Hintertür nachgereicht.
+
+`MERCHANT_CATEGORIES` schlägt aus dem Händlernamen vor. Das ist ein
+**Vorschlag** im selben Rang wie das gedruckte Minus beim Gutschrift-Häkchen:
+er landet ausschließlich in einem *leeren* Feld, und wer selbst etwas eingetragen
+hat, behält es.
+
+Der Abgleich läuft im Browser (`App.guessCategory` in `base.html`), die Tabelle
+steht in Python. Zwei Konsequenzen für die Schlüssel dort, beide erzwungen durch
+`tests/test_categories.py`:
+
+- **klein und ASCII** (`mueller`, nicht `Müller`). Der Browser faltet
+  Kleinschreibung und `ä/ö/ü/ß`, sonst nichts. Das ist bewusst **nicht**
+  `aliases.normalize()` — ein Vorschlag darf sich verfehlen, ein
+  Wörterbuchschlüssel nicht, und eine zweite Kopie von `normalize()` in JS wäre
+  genau der Driftfall, den das Wörterbuch nicht verträgt.
+- **ganze Wörter.** Dieselbe Regel wie bei den Stoppwörtern im Zeilenparser:
+  als Präfix schluckt `dm` jedes „Edmund" und `jet` jedes „Jetzt".
+
+Nachträglich änderbar ist die Kategorie nicht — es gibt überhaupt keinen
+Änderungsweg für Buchungen. Wer einen bräuchte, baut `PATCH /api/expenses/{id}`
+und muss dann entscheiden, wie die offene Startseite an einen Token kommt.
+
 ## Wörterbuch
 
 `product_aliases` beantwortet genau eine Frage: was ist `BADEJUNGE SCH.`
@@ -432,6 +493,55 @@ Vorschlag — dieselbe Regel wie überall. Nicht jeder Verleser wird aufgefangen
 `GroBe` → `Große` liegt bei 0,72, `Volikombrotche` → `Vollkornbrötchen` bei
 0,22 und damit unter der Schwelle.
 
+### Unsicher gelesene Bezeichnungen
+
+`ParsedLine.name_conf` ist die **schlechteste** Wortkonfidenz im Namen; liegt
+sie unter `NAME_CONF_THRESHOLD`, liefert der Endpunkt `name_uncertain: true`
+und die Prüfseite umrandet das Feld rot.
+
+Minimum, nicht Mittelwert: gefragt ist „steckt hier ein Verleser drin?", und
+dafür zählt das schwächste Glied. `BIO TEEKCOLDAFRE.` liegt im Mittel bei 0,64,
+das kaputte Wort selbst bei 0,28 — der Mittelwert mittelt genau das Signal weg.
+Gemessen wird derselbe Ausschnitt wie bei `raw_name`, also alles **links vom
+ersten Betrag**: die Steuerklasse rechts wird auf Thermopapier regelmäßig
+schlecht gelesen und hätte jede zweite Zeile grundlos rot gefärbt.
+
+Die Schwelle ist gemessen, nicht gewählt — 37 Positionen aus den fünf Bons mit
+`ocr_raw`, jede von Hand gegen den Druck gelabelt (16 verlesen, 21 korrekt):
+
+| Schwelle | erkannt | Fehlalarm | rot auf sauberen Bons |
+| -------- | ------- | --------- | --------------------- |
+| 0,60     | 8/16    | 0/21      | 0                     |
+| 0,70     | 10/16   | 2/21      | 0                     |
+| **0,75** | **12/16** | **2/21** | **0**                |
+| 0,80     | 14/16   | 3/21      | 1                     |
+| 0,85     | 16/16   | 4/21      | 1                     |
+
+0,75 schlägt 0,70 klar: zwei Treffer mehr bei gleicher Fehlalarmzahl. Nach oben
+ist Schluss wegen der **letzten Spalte**, nicht wegen der Trefferquote — ab 0,80
+bekommt der fehlerfrei gelesene Müller-Bon einen roten Kasten (`PFAND` liegt
+dort auf exakt 0,75, deshalb ist der Vergleich `<` und nicht `<=`). Eine
+Markierung, die auch auf sauberen Belegen aufleuchtet, wird nach drei Belegen
+ignoriert und verdeckt dann die echten Fälle mit.
+
+Zwei Dinge, die das Verfahren **nicht** kann und die man wissen muss:
+
+- Es findet **niedrige Konfidenz, nicht Fehler.** `GroBe` statt „Große" liegt
+  bei 0,83 und bleibt unmarkiert — docTR ist sich dort sicher und irrt trotzdem.
+  Ein fehlendes Kennzeichen ist keine Zusicherung.
+- Kurze Funktionswörter ziehen das Minimum, ohne falsch zu sein: in
+  `Lachsfilet mit Haut -` liegt `mit` bei 0,62. Geprüft und verworfen wurde
+  deshalb, reine Satzzeichen-Token aus dem Minimum zu nehmen — auf den echten
+  Bons treibt das nur eine einzige Zeile, und die ist eine Mengenzeile und
+  ohnehin keine Position. Die Sonderregel hätte nichts gebracht.
+
+Die Schwelle wird **serverseitig** angewandt. Die Prüfseite bekommt einen
+fertigen Boolean, damit die gemessene Zahl nicht in JS ein zweites Mal steht
+und dort abdriftet. Die Markierung verschwindet, sobald jemand das Feld
+anfasst — angefasst heißt geprüft —, und sie wandert in den `localStorage`-
+Entwurf mit, sonst wäre sie nach einem Reload weg, ohne dass jemand hingesehen
+hat.
+
 ### Testmaterial
 
 `tests/fixtures/ocr/` enthält zwei echte `ocr_raw` als Regressionsbasis (der
@@ -578,6 +688,26 @@ Buchung.
   genau das Doppelte der Gutschrift).
 - Der Entwurf liegt im `localStorage`, nicht in der DB. Ein halb ausgefüllter
   Beleg ist keine Buchung und hätte in Listen und Summen nichts verloren.
+
+## Buchungsliste
+
+`/` zeigt die Kategorie als eigene Spalte. Zeilen **mit** Positionen sind
+anklickbar und öffnen ein `<dialog>` mit allen Positionen samt Warengruppe,
+Menge, Einzelpreis und Summe; Zeilen ohne Positionen bleiben stumm — ein Klick, der ein
+leeres Fenster öffnet, ärgert mehr als eine tote Zeile.
+
+Der Inhalt des Fensters wird **serverseitig** gerendert und pro Buchung in ein
+`<template>` gelegt, das JS beim Klick klont. Kein zweiter Lesepfad, kein Token:
+`LineItem` hängt per `selectin` ohnehin an der Buchung, die Seite hat die Daten
+also schon. Und Formatierung von Geld und Datum bleibt damit dort, wo sie laut
+Konvention hingehört — im Template, nicht in JS.
+
+Das native `<dialog>` bringt Fokusfalle, Escape und Backdrop mit. Ein
+nachgebauter Overlay wäre mehr JS bei schlechterer Tastaturbedienung.
+
+Die Fußzeile des Fensters zeigt `transactions.amount_cents`, nicht die Summe der
+Zeilen darüber. Beide sind beim Buchen gleich — dafür sorgt die Summenklammer —
+und der gespeicherte Betrag ist die Quelle, nicht eine nachgerechnete Zahl.
 
 ## Befehle
 

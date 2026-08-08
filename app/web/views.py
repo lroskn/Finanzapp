@@ -17,8 +17,9 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
 
 from app.api.deps import SessionDep
-from app.money import format_cents
+from app.money import format_cents, format_qty
 from app.services import aliases as alias_service
+from app.services import categories as category_service
 from app.services import expenses as expense_service
 from app.services import receipts as receipt_service
 
@@ -27,6 +28,7 @@ log = logging.getLogger(__name__)
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 templates.env.filters["cents"] = format_cents
+templates.env.filters["qty"] = format_qty
 
 router = APIRouter(tags=["public"])
 
@@ -71,15 +73,22 @@ async def index(request: Request, session: SessionDep) -> HTMLResponse:
     include_in_schema=False,
     summary="Formular für Buchung und Belegupload",
 )
-async def neu(request: Request) -> HTMLResponse:
+async def neu(request: Request, session: SessionDep) -> HTMLResponse:
     """Reines Formular. Die Seite ist offen wie ``/``, aber sie kann nichts:
     Angelegt wird ausschließlich über ``/api/*``, und dafür braucht der Browser
     den Token, den der Benutzer selbst hinterlegt.
+
+    Die DB wird nur für das Kategorienvokabular gelesen — reine Anzeige, kein
+    zweiter Schreibweg.
     """
     return templates.TemplateResponse(
         request=request,
         name="erfassen.html",
-        context={"page": "neu"},
+        context={
+            "transaction_categories": await category_service.transaction_categories(session),
+            "merchant_categories": category_service.MERCHANT_CATEGORIES,
+            "page": "neu",
+        },
     )
 
 
@@ -121,7 +130,13 @@ async def pruefen_detail(
             "booked": booked,
             # Füttert die datalist. Kein Pflichtvokabular, nur was schon da ist —
             # eine Kategorienverwaltung ist in CLAUDE.md ausdrücklich ausgeschlossen.
+            # `categories` sind die **Warengruppen** der einzelnen Positionen (Käse).
             "categories": await alias_service.known_categories(session),
+            # …und das hier die **Kategorien** ganzer Buchungen (Lebensmittel).
+            # Zwei Vokabulare, die nie ein Topf werden dürfen — Begründung in
+            # app/services/categories.py.
+            "transaction_categories": await category_service.transaction_categories(session),
+            "merchant_categories": category_service.MERCHANT_CATEGORIES,
             "page": "pruefen",
         },
     )

@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from difflib import SequenceMatcher
 
@@ -171,6 +171,31 @@ _LETTERS = re.compile(r"[A-Za-zÀ-ÿ]+")
 
 _WHITESPACE = re.compile(r"\s+")
 
+# Ab wann eine Bezeichnung auf der Prüfseite als „unsicher gelesen" markiert
+# wird. Gemessen, nicht geschätzt: 37 Positionen aus den fünf Bons mit
+# ``ocr_raw``, jede von Hand gegen den gedruckten Text gelabelt (16 verlesen,
+# 21 korrekt), Kriterium ist ``ParsedLine.name_conf``.
+#
+#   Schwelle   erkannt   Fehlalarm   rot auf sauberen Bons
+#     0.60      8/16       0/21              0
+#     0.70     10/16       2/21              0
+#   * 0.75     12/16       2/21              0
+#     0.80     14/16       3/21              1
+#     0.85     16/16       4/21              1
+#
+# 0.75 schlägt 0.70 klar — zwei Treffer mehr bei identischer Fehlalarmzahl.
+# Nach oben ist bei 0.75 Schluss, und zwar nicht wegen der Trefferquote,
+# sondern wegen der letzten Spalte: ab 0.80 bekommt ein fehlerfrei gelesener
+# Bon (der Müller-Bon, ``PFAND`` bei 0.75) einen roten Kasten. Eine Markierung,
+# die auch auf sauberen Belegen aufleuchtet, wird nach drei Belegen ignoriert —
+# dann hat sie negativen Wert, weil sie die echten Fälle mit verdeckt.
+#
+# Was die Schwelle **nicht** leistet: sie findet niedrige Konfidenz, nicht
+# Fehler. ``Volikombrotche`` (0,73) rutscht knapp rein, ``GroBe`` statt „Große"
+# (0,83) bleibt unmarkiert — docTR ist sich dort schlicht sicher und irrt sich
+# trotzdem. Die Markierung ersetzt das Drüberschauen nicht, sie priorisiert es.
+NAME_CONF_THRESHOLD = 0.75
+
 # Zeilen, die nie eine Position sind, egal was rechts daneben steht.
 #
 # Verglichen wird das **erste Wort**, und zwar auf Gleichheit. Ein
@@ -286,10 +311,10 @@ class Row:
         return out
 
     @property
-    def name(self) -> str:
-        """Der Artikeltext: alles **links** vom ersten Betrag.
+    def name_words(self) -> list[OCRWord]:
+        """Die Wörter **links** vom ersten Betrag.
 
-        Nicht „Zeilentext ohne die Preis-Token". Rechts vom Betrag steht die
+        Nicht „Zeilenwörter ohne die Preis-Token". Rechts vom Betrag steht die
         Steuerklasse (``A``, ``B``, ``*B``, ``AW``), und die gehört nicht in
         den Namen — sie würde als Teil des Wörterbuchschlüssels dafür sorgen,
         dass derselbe Artikel bei anderer Steuerklasse nicht mehr gefunden
@@ -298,11 +323,31 @@ class Row:
         """
         prices = self.prices
         if not prices:
-            return _WHITESPACE.sub(" ", self.text).strip()
+            return self.ordered
         cut = prices[0].x0
-        return _WHITESPACE.sub(
-            " ", " ".join(w.text for w in self.ordered if w.bbox[0] < cut)
-        ).strip()
+        return [w for w in self.ordered if w.bbox[0] < cut]
+
+    @property
+    def name(self) -> str:
+        """Der Artikeltext, so wie er gedruckt wurde."""
+        return _WHITESPACE.sub(" ", " ".join(w.text for w in self.name_words)).strip()
+
+    @property
+    def name_conf(self) -> float:
+        """Die **schlechteste** Konfidenz unter den Wörtern des Namens.
+
+        Bewusst das Minimum und nicht der Mittelwert: gefragt ist „steckt hier
+        ein Verleser drin?", und dafür zählt das schwächste Glied. Auf dem
+        EDEKA-Bon steht ``BIO TEEKCOLDAFRE.`` bei einem Mittel von 0,64, aber
+        das kaputte Wort selbst liegt auf 0,28 — der Mittelwert verdünnt genau
+        das Signal, um das es geht.
+
+        Ohne Wörter (kann bei einer reinen Betragszeile passieren) gilt 1.0:
+        „nichts Verdächtiges", nicht „maximal verdächtig". Solche Zeilen werden
+        ohnehin nicht zu Positionen.
+        """
+        words = self.name_words
+        return min((w.conf for w in words), default=1.0)
 
     @property
     def is_quantity_row(self) -> bool:
@@ -451,6 +496,10 @@ class ParsedLine:
     qty: Decimal | None
     unit_price_cents: int | None
     position: int
+    # Schlechteste Wortkonfidenz im Namen — siehe ``Row.name_conf``. Sagt
+    # „hier war sich die Engine unsicher", nicht „hier steht etwas Falsches";
+    # die Prüfseite markiert das Feld, sperrt aber nichts.
+    name_conf: float = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -582,15 +631,12 @@ def parse_page(page: OCRPage) -> ParsedReceipt:
     )
 
 
+# replace() statt die Felder von Hand nachzubauen: ein neu hinzugekommenes
+# Feld fiele hier sonst stumm auf seinen Default zurück, und zwar genau bei den
+# Zeilen, die durch diese Helfer laufen — also den Gutschriften und den
+# Mengenzeilen. Das sind die beiden Fälle, die man beim Testen zuletzt ansieht.
 def _with_credit(line: ParsedLine) -> ParsedLine:
-    return ParsedLine(
-        raw_name=line.raw_name,
-        total_cents=line.total_cents,
-        credit=True,
-        qty=line.qty,
-        unit_price_cents=line.unit_price_cents,
-        position=line.position,
-    )
+    return replace(line, credit=True)
 
 
 def _collect_lines(rows: list[Row]) -> list[ParsedLine]:
@@ -650,6 +696,7 @@ def _collect_lines(rows: list[Row]) -> list[ParsedLine]:
                 qty=None,
                 unit_price_cents=None,
                 position=len(lines),
+                name_conf=row.name_conf,
             )
         )
         if qty is not None:
@@ -659,14 +706,7 @@ def _collect_lines(rows: list[Row]) -> list[ParsedLine]:
 
 
 def _with_quantity(line: ParsedLine, qty: Decimal, unit: int | None) -> ParsedLine:
-    return ParsedLine(
-        raw_name=line.raw_name,
-        total_cents=line.total_cents,
-        credit=line.credit,
-        qty=qty,
-        unit_price_cents=unit,
-        position=line.position,
-    )
+    return replace(line, qty=qty, unit_price_cents=unit)
 
 
 def parse_raw(raw: dict | None) -> ParsedReceipt | None:

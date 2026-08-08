@@ -161,6 +161,11 @@ async def receipt_lines(attachment_id: uuid.UUID, session: SessionDep) -> Receip
                 qty=line.qty,
                 unit_price_cents=line.unit_price_cents,
                 position=line.position,
+                # Die Schwelle wird serverseitig angewandt, damit sie nicht in
+                # JS ein zweites Mal steht — die Zahl ist gemessen und gehört
+                # an die Stelle, an der die Messung dokumentiert ist.
+                name_conf=line.name_conf,
+                name_uncertain=line.name_conf < parser.NAME_CONF_THRESHOLD,
                 # Nur der exakte Treffer setzt die Kategorie. Ein unscharfer
                 # bleibt Vorschlag: eine falsche unscharfe Zuordnung
                 # kategorisiert still falsch, einen Nicht-Treffer sieht man.

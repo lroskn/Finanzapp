@@ -109,6 +109,12 @@
       margin-top: 0; padding: .4rem .45rem; font-size: .875rem; border-radius: 4px;
     }
     table.items input.num { text-align: right; font-variant-numeric: tabular-nums; }
+    /* Unsicher gelesene Bezeichnung. Rein visuell — nichts wird gesperrt, und
+       die Markierung verschwindet, sobald jemand das Feld anfasst. */
+    table.items input.unsure {
+      border-color: var(--neg); border-width: 2px;
+      background: color-mix(in srgb, var(--neg) 7%, transparent);
+    }
     table.items td.tight { width: 1%; white-space: nowrap; }
     .icon-btn { width: auto; padding: .35rem .5rem; background: none;
                 color: var(--muted); border: 1px solid var(--line); font-weight: 400; }
@@ -129,6 +135,28 @@
                       background: none; color: var(--fg); border: 1px solid var(--line); }
     .queue a { color: inherit; text-decoration: none; }
     .queue tr:hover td { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+
+    /* Buchungsliste: Zeilen mit Positionen öffnen das Detail-Fenster. Ohne
+       Positionen bleibt die Zeile stumm — ein Klick, der nichts zeigt, ist
+       schlimmer als gar keiner. */
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover td { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+    tr.clickable:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
+    td .count { margin-left: .4rem; }
+
+    /* Natives <dialog>: Fokusfalle, Escape und Backdrop kommen vom Browser.
+       Ein nachgebauter Overlay wäre mehr JS und weniger Tastaturbedienung. */
+    dialog {
+      width: min(46rem, calc(100vw - 2rem));
+      padding: 1.25rem; color: var(--fg); background: var(--bg);
+      border: 1px solid var(--line); border-radius: 10px;
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, .5); }
+    dialog h2 { font-size: 1.1rem; margin: 0 0 .25rem; }
+    dialog .sub { margin: 0 0 1rem; }
+    dialog tfoot th, dialog tfoot td { border-bottom: 0; font-weight: 600; }
+    dialog .close { margin-top: 1rem; }
+    dialog .close button { width: auto; }
   </style>
 </head>
 <body>
@@ -193,6 +221,34 @@
       `${Math.floor(Math.abs(cents) / 100)},` +
       String(Math.abs(cents) % 100).padStart(2, "0");
 
+    /* Händlername → Kategorie der Buchung (nicht Warengruppe — die hängt an
+       der einzelnen Bonzeile und kommt aus dem Wörterbuch). Nur eine
+       Vorbelegung, nie eine Behauptung: der Aufrufer schreibt den Wert
+       ausschließlich in ein leeres Feld.
+
+       Die Tabelle selbst steht in app/services/categories.py und wird von der
+       Seite hereingereicht — der Abgleich lebt hier, damit es davon genau eine
+       Fassung gibt. Deshalb sind die Schlüssel dort schon klein und ASCII: die
+       Faltung unten ist die einzige Umformung, die stattfindet, und sie ist
+       bewusst *nicht* aliases.normalize() — ein Vorschlag darf sich verfehlen,
+       ein Wörterbuchschlüssel nicht.
+
+       Ganze Wörter, längere Schlüssel zuerst: "media markt" soll vor "markt"
+       greifen, und "dm" darf nicht in "Edmund" anschlagen. */
+    const UMLAUTS = { "ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss" };
+
+    function guessCategory(merchant, table) {
+      const name = String(merchant || "").trim().toLowerCase()
+        .replace(/[äöüß]/g, (c) => UMLAUTS[c]);
+      if (!name) return null;
+
+      for (const key of Object.keys(table).sort((a, b) => b.length - a.length)) {
+        const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        if (new RegExp(`\\b${escaped}\\b`).test(name)) return table[key];
+      }
+      return null;
+    }
+
     function show(el, text, ok) {
       el.textContent = text;
       el.className = `msg ${ok ? "ok" : "err"}`;
@@ -228,7 +284,8 @@
     }
 
     return { TOKEN_KEY, hasToken, setToken, forgetToken, api,
-             eurosToCents, formatCents, centsToInput, show, describeError };
+             eurosToCents, formatCents, centsToInput, guessCategory,
+             show, describeError };
   })();
   </script>
   {% block scripts %}{% endblock %}

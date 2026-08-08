@@ -56,13 +56,11 @@
         <label>
           Kategorie
           <input type="text" id="category" list="kategorien" placeholder="optional">
+          {# Vokabular kommt jetzt vom Server (app/services/categories.py) statt
+             fest im Markup zu stehen — dieselbe Liste wie auf der Prüfseite,
+             ergänzt um alles, was schon einmal vergeben wurde. #}
           <datalist id="kategorien">
-            <option value="Lebensmittel"></option>
-            <option value="Restaurant"></option>
-            <option value="Transport"></option>
-            <option value="Drogerie"></option>
-            <option value="Haushalt"></option>
-            <option value="Freizeit"></option>
+            {% for c in transaction_categories %}<option value="{{ c }}"></option>{% endfor %}
           </datalist>
         </label>
       </div>
@@ -199,6 +197,21 @@
     return `Fehler ${res.status}: ${detail}`;
   }
 
+  /* ---------- Kategorie ------------------------------------------------- */
+
+  /* Wie auf der Prüfseite: der Händler schlägt vor, geschrieben wird aber nur
+     in ein leeres Feld. Der Abgleich selbst liegt in window.App (base.html),
+     die Tabelle in app/services/categories.py — hier steht keine dritte Kopie. */
+  const MERCHANT_CATEGORIES = {{ merchant_categories | tojson }};
+  let categoryTouched = false;
+
+  $("category").addEventListener("input", () => { categoryTouched = true; });
+  $("merchant").addEventListener("input", () => {
+    if (categoryTouched || $("category").value.trim()) return;
+    const guess = window.App.guessCategory($("merchant").value, MERCHANT_CATEGORIES);
+    if (guess) $("category").value = guess;
+  });
+
   /* ---------- Vorzeichen ----------------------------------------------- */
 
   let negative = true;
@@ -265,6 +278,9 @@
 
       $("expense-form").reset();
       setSign(true);
+      // Das leere Formular hat noch niemand angefasst — sonst bliebe die
+      // Vorbelegung für den Rest der Sitzung stumm.
+      categoryTouched = false;
       idempotencyKey = uuid4();
     } catch (err) {
       show(msg, `Netzwerkfehler: ${err.message}`, false);

@@ -46,3 +46,16 @@ def format_cents(cents: int, currency: str = "EUR") -> str:
     sign = "-" if cents < 0 else ""
     whole, part = divmod(abs(cents), 100)
     return f"{sign}{whole:,}".replace(",", ".") + f",{part:02d} {currency}"
+
+
+def format_qty(qty: Decimal | None, empty: str = "—") -> str:
+    """Menge fürs Template — deutsche Schreibweise, ohne Nachkommanullen.
+
+    ``NUMERIC(10,3)`` liefert ``2.000`` auch dort, wo jemand schlicht „2" meinte;
+    das als „2,000" anzuzeigen liest sich wie eine abgewogene Menge.
+    ``normalize()`` wirft die Nullen weg, ``format(…, "f")`` verhindert, dass
+    daraus bei glatten Tausendern eine Exponentialschreibweise wird.
+    """
+    if qty is None:
+        return empty
+    return format(qty.normalize(), "f").replace(".", ",")

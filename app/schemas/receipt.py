@@ -51,6 +51,20 @@ class ReceiptLineOut(BaseModel):
     unit_price_cents: int | None = None
     position: int
 
+    name_conf: float = Field(
+        default=1.0,
+        description="Schlechteste Wortkonfidenz in `raw_name` (0–1). Minimum, "
+        "nicht Mittelwert — gefragt ist, ob **ein** Wort verlesen sein könnte.",
+    )
+    name_uncertain: bool = Field(
+        default=False,
+        description="`name_conf` liegt unter der gemessenen Schwelle "
+        "(`receipt_lines.NAME_CONF_THRESHOLD`). Die Prüfseite markiert das Feld "
+        "rot. Heißt „hier war sich die Engine unsicher\", **nicht** „hier steht "
+        "etwas Falsches\" — und ein fehlendes Kennzeichen ist keine Zusicherung, "
+        "dass gut gelesen wurde.",
+    )
+
     category: str | None = Field(
         default=None,
         description="Kategorie aus einem **exakten** Wörterbuchtreffer. Unscharfe "

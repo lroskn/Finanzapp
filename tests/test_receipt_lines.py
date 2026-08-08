@@ -24,6 +24,7 @@ import pytest
 
 from app.ocr.base import OCR_RAW_VERSION, OCRPage, OCRWord
 from app.services.receipt_lines import (
+    NAME_CONF_THRESHOLD,
     detect_merchant,
     estimate_slope,
     group_rows,
@@ -51,8 +52,12 @@ def word(text: str, x: float, y: float, *, height: float = LINE_HEIGHT, conf: fl
     )
 
 
-def page(rows: list[list[tuple[str, float]]], *, slope: float = 0.0, start_y: float = 300.0):
+def page(rows, *, slope: float = 0.0, start_y: float = 300.0):
     """Baut eine Seite aus ``[[(text, x), …], …]``, eine Liste pro Zeile.
+
+    Ein drittes Element ist die Konfidenz des Wortes; ohne Angabe gilt 1.0.
+    Nur die Tests um ``name_conf`` brauchen sie, und für alle anderen wäre eine
+    Pflichtangabe bloß Rauschen im Testaufbau.
 
     ``slope`` kippt das Blatt: y wächst mit x, genau wie bei einem schief
     gehaltenen Bon.
@@ -60,8 +65,9 @@ def page(rows: list[list[tuple[str, float]]], *, slope: float = 0.0, start_y: fl
     words: list[OCRWord] = []
     for index, row in enumerate(rows):
         y = start_y + index * LINE_HEIGHT * 1.6
-        for text, x in row:
-            words.append(word(text, x, y + slope * x))
+        for text, x, *rest in row:
+            conf = rest[0] if rest else 1.0
+            words.append(word(text, x, y + slope * x, conf=conf))
     return OCRPage(words=tuple(words), width=1350, height=1800, model="test")
 
 
@@ -572,6 +578,101 @@ async def test_lines_endpoint_ohne_ocr_ergebnis(client, session) -> None:
         "slope_deg": 0.0,
         "lines": [],
     }
+
+
+def test_name_conf_ist_das_minimum_nicht_der_mittelwert():
+    """Ein einzelnes kaputtes Wort soll durchschlagen, nicht verdünnt werden.
+
+    Auf dem EDEKA-Bon steht "BIO TEEKCOLDAFRE." bei einem Mittel von 0,64,
+    das kaputte Wort selbst aber bei 0,28. Ein Mittelwert würde genau das
+    Signal wegmitteln, um das es geht.
+    """
+    p = page(
+        [
+            [("EDEKA", 500.0)],
+            [("BIO", NAME_X, 0.99), ("TEEKCOLDAFRE.", 340.0, 0.28), ("2,99", PRICE_X, 0.99)],
+            [("SUMME", NAME_X), ("2,99", PRICE_X)],
+        ]
+    )
+    (line,) = parse_page(p).lines
+    assert line.name_conf == pytest.approx(0.28)
+
+
+def test_steuerklasse_rechts_zaehlt_nicht_in_die_konfidenz():
+    """name_conf misst denselben Ausschnitt wie raw_name — alles links vom Betrag.
+
+    Die Steuerklasse steht rechts, gehört nicht zum Namen und wird von docTR
+    auf Thermopapier regelmäßig schlecht gelesen. Zählte sie mit, wäre jede
+    zweite Zeile grundlos rot.
+    """
+    p = page(
+        [
+            [("EDEKA", 500.0)],
+            [("MUEHL.SCHINKEN", NAME_X, 0.98), ("2,49", PRICE_X, 0.99), ("*B", 1240.0, 0.11)],
+            [("SUMME", NAME_X), ("2,49", PRICE_X)],
+        ]
+    )
+    (line,) = parse_page(p).lines
+    assert line.raw_name == "MUEHL.SCHINKEN"
+    assert line.name_conf == pytest.approx(0.98)
+
+
+def test_konfidenz_ueberlebt_gutschrift_und_mengenzeile():
+    """Beide Wege bauen die Position neu — dort fiel ein neues Feld früher weg.
+
+    ``_with_credit`` und ``_with_quantity`` kopierten die Felder von Hand;
+    genau die zwei Pfade sieht man beim Testen zuletzt an. Seit sie über
+    ``replace()`` laufen, kann das nicht mehr still passieren — dieser Test
+    hält es fest.
+    """
+    p = page(
+        [
+            [("EDEKA", 500.0)],
+            [("Gen", NAME_X, 0.26), ("sezwiebeln", 320.0, 0.44), ("1,79", PRICE_X, 0.99)],
+            [("0,170", NAME_X), ("kg", 330.0), ("x", 380.0), ("10,53", 430.0)],
+            [("SUMME", NAME_X), ("1,79", PRICE_X)],
+        ]
+    )
+    (line,) = parse_page(p).lines
+    assert line.qty is not None                  # die Mengenzeile hat gegriffen
+    assert line.name_conf == pytest.approx(0.26)
+
+
+async def test_lines_endpoint_markiert_unsicher_gelesene_bezeichnungen(client, session) -> None:
+    """Die Schwelle wird serverseitig angewandt, damit sie nur einmal existiert."""
+    attachment = await _attachment_mit_rohdaten(session, load_fixture("lidl_1f10cc48"))
+    response = await client.get(f"/api/receipts/{attachment.id}/lines", headers=AUTH)
+    lines = {l["raw_name"]: l for l in response.json()["lines"]}
+
+    # 0,26 — der schlechteste Name auf diesem Bon, tatsächlich verlesen
+    # ("Gemüsezwiebeln").
+    assert lines["Gen (sezwiebeln - a MO"]["name_uncertain"] is True
+    # 0,97 — sauber gelesen, bleibt unmarkiert.
+    assert lines["Barilla Fusilli"]["name_uncertain"] is False
+
+    for line in lines.values():
+        assert line["name_uncertain"] == (line["name_conf"] < NAME_CONF_THRESHOLD)
+
+
+def test_schwelle_ist_echt_kleiner_und_haelt_den_muellerbon_sauber():
+    """Der Grund, warum die Schwelle bei 0,75 endet und nicht bei 0,80.
+
+    Eine Warnung, die auch auf einem fehlerfrei gelesenen Beleg aufleuchtet,
+    wird nach drei Belegen ignoriert — und verdeckt dann die echten Fälle mit.
+    Die Messgrundlage dafür ist der Müller-Bon: dort ist jede Bezeichnung
+    korrekt, und die schwächste ("PFAND") liegt bei **exakt** 0,75. Ein
+    ``<=`` statt ``<`` würde ihn rot machen und die Messung entwerten.
+    """
+    p = page(
+        [
+            [("EDEKA", 500.0)],
+            [("PFAND", NAME_X, NAME_CONF_THRESHOLD), ("0,25", PRICE_X)],
+            [("SUMME", NAME_X), ("0,25", PRICE_X)],
+        ]
+    )
+    (line,) = parse_page(p).lines
+    assert line.name_conf == pytest.approx(NAME_CONF_THRESHOLD)
+    assert not (line.name_conf < NAME_CONF_THRESHOLD)
 
 
 async def test_lines_endpoint_liegt_hinter_dem_token(client, session) -> None:

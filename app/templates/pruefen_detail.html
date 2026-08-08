@@ -76,6 +76,15 @@
           </label>
         </div>
 
+        <label>
+          Kategorie
+          <input type="text" id="category" list="kategorien" placeholder="Lebensmittel">
+          <span class="hint">Gilt für den <em>ganzen</em> Beleg und steht später in
+            der Buchungsliste. Was die einzelne Bonzeile ist, ist ihre Warengruppe
+            — die Spalte unten. Wird aus dem Händler vorgeschlagen, solange das
+            Feld leer ist.</span>
+        </label>
+
         <div class="seg" role="group" aria-label="Vorzeichen">
           <button type="button" id="sign-out" aria-pressed="true">Ausgabe</button>
           <button type="button" id="sign-in" aria-pressed="false">Erstattung</button>
@@ -90,7 +99,7 @@
             <thead>
               <tr>
                 <th>Bezeichnung vom Beleg</th>
-                <th>Kategorie</th>
+                <th>Warengruppe</th>
                 <th class="tight">Menge</th>
                 <th class="tight">Einzel €</th>
                 <th class="tight">Summe €</th>
@@ -109,7 +118,7 @@
           <button type="button" id="reload-ocr" title="Verwirft die Tabelle und übernimmt den Vorschlag aus dem Belegbild neu">
             Vorschlag neu laden
           </button>
-          <button type="button" id="classify" title="Schickt die Bezeichnungen ohne Kategorie an das Sprachmodell. Es kommen Vorschläge zurück, keine gesetzten Kategorien.">
+          <button type="button" id="classify" title="Schickt die Bezeichnungen ohne Warengruppe an das Sprachmodell. Es kommen Vorschläge zurück, keine gesetzten Warengruppen.">
             Unbekannte einsortieren
           </button>
         </div>
@@ -135,8 +144,14 @@
     </form>
   </div>
 
-  <datalist id="kategorien">
+  {# Zwei Vokabulare, bewusst getrennt: „Käse" ist eine Warengruppe und gehört
+     an eine Position, „Lebensmittel" ist eine Kategorie und gehört an den
+     ganzen Beleg. Warum das nie ein Topf werden darf: app/services/categories.py. #}
+  <datalist id="warengruppen">
     {% for c in categories %}<option value="{{ c }}"></option>{% endfor %}
+  </datalist>
+  <datalist id="kategorien">
+    {% for c in transaction_categories %}<option value="{{ c }}"></option>{% endfor %}
   </datalist>
 {% endblock %}
 
@@ -151,6 +166,7 @@
   const ATTACHMENT_ID = {{ attachment.id | string | tojson }};
   const ALREADY_BOOKED = {{ (booked is not none) | tojson }};
   const DRAFT_KEY = `pruefen:${ATTACHMENT_ID}`;
+  const MERCHANT_CATEGORIES = {{ merchant_categories | tojson }};
 
   /* ---------- Token ---------------------------------------------------- */
 
@@ -231,6 +247,22 @@
     chips: tr.querySelector(".chips"),
   });
 
+  /* Unsicher gelesene Bezeichnung. Der Schwellwert steht **nicht** hier,
+     sondern in app/services/receipt_lines.py — er ist an 37 gelabelten
+     Positionen gemessen, und eine zweite Fassung in JS würde stillschweigend
+     davon abdriften. Die API liefert deshalb `name_uncertain` fertig. */
+  function markUnsure(input) {
+    input.classList.add("unsure");
+    input.title = "Diese Bezeichnung hat die Erkennung unsicher gelesen — bitte "
+                + "gegen den Bon prüfen, bevor sie ins Wörterbuch wandert.";
+  }
+
+  function clearUnsure(input) {
+    if (!input.classList.contains("unsure")) return;
+    input.classList.remove("unsure");
+    input.removeAttribute("title");
+  }
+
   function addRow(data = {}) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
@@ -238,7 +270,7 @@
         <input type="text" class="f-name" placeholder="BADEJUNGE SCH.">
         <div class="chips" hidden></div>
       </td>
-      <td><input type="text" class="f-category" list="kategorien" placeholder="Käse"></td>
+      <td><input type="text" class="f-category" list="warengruppen" placeholder="Käse"></td>
       <td class="tight"><input type="text" class="f-qty num" size="4" inputmode="decimal"></td>
       <td class="tight"><input type="text" class="f-unit num" size="6" inputmode="decimal"></td>
       <td class="tight"><input type="text" class="f-total num" size="7" inputmode="decimal"></td>
@@ -255,6 +287,7 @@
     if (data.total) f.total.value = data.total;
     f.credit.checked = Boolean(data.credit);
     f.learn.checked = Boolean(data.learn);
+    if (data.unsure) markUnsure(f.name);
 
     // Summe aus Menge × Einzelpreis, solange niemand sie selbst getippt hat.
     const autofill = () => {
@@ -269,6 +302,9 @@
     f.total.addEventListener("input", () => { f.total.dataset.manual = "1"; });
     f.qty.addEventListener("input", autofill);
     f.unit.addEventListener("input", autofill);
+    // Angefasst heißt geprüft: die Warnung hat ihren Zweck erfüllt und wird
+    // zu Rauschen, wenn sie über der korrigierten Bezeichnung stehen bleibt.
+    f.name.addEventListener("input", () => clearUnsure(f.name));
     f.name.addEventListener("blur", () => lookupRow(tr));
     f.category.addEventListener("input", () => {
       // Selbst getippt heißt: lernenswert. Ein exakter Treffer steht ja schon drin.
@@ -318,7 +354,7 @@
     f.chips.innerHTML = "";
 
     if (category) {
-      // Exakter Treffer setzt die Kategorie. Nichts zu lernen, das steht schon drin.
+      // Exakter Treffer setzt die Warengruppe. Nichts zu lernen, das steht schon drin.
       f.category.dataset.fromExact = "1";
       f.category.value = category;
       f.learn.checked = false;
@@ -439,6 +475,7 @@
       payment_method: $("payment_method").value,
       amount: $("amount").value,
       booked_at: $("booked_at").value,
+      category: $("category").value,
       negative,
       items: itemRows().map((tr) => {
         const f = rowFields(tr);
@@ -446,6 +483,9 @@
           name: f.name.value, category: f.category.value, qty: f.qty.value,
           unit: f.unit.value, total: f.total.value,
           credit: f.credit.checked, learn: f.learn.checked,
+          // Ohne das wäre die Warnung nach einem Reload verschwunden, ohne
+          // dass jemand die Zeile angesehen hätte.
+          unsure: f.name.classList.contains("unsure"),
         };
       }),
     };
@@ -470,6 +510,8 @@
     $("payment_method").value = draft.payment_method || "girocard";
     $("amount").value = draft.amount || "";
     $("booked_at").value = draft.booked_at || "";
+    $("category").value = draft.category || "";
+    categoryTouched = Boolean(draft.category);
     setSign(draft.negative !== false);
     for (const item of draft.items || []) addRow(item);
     restoring = false;
@@ -479,6 +521,29 @@
   for (const id of ["merchant", "payment_method", "booked_at"]) {
     $(id).addEventListener("input", saveDraft);
   }
+
+  /* ---------- Kategorie ------------------------------------------------- */
+
+  /* Der Händler schlägt die Kategorie vor — nach derselben Regel wie das
+     gedruckte Minus beim Gutschrift-Häkchen: nur ein Vorschlag, und er landet
+     ausschließlich in einem leeren Feld. Wer selbst etwas eingetragen hat
+     (auch: bewusst geleert), behält es, egal was am Händler noch passiert. */
+
+  let categoryTouched = false;
+
+  function suggestCategory() {
+    if (categoryTouched || $("category").value.trim()) return;
+    const guess = A.guessCategory($("merchant").value, MERCHANT_CATEGORIES);
+    if (!guess) return;
+    $("category").value = guess;
+    saveDraft();
+  }
+
+  $("category").addEventListener("input", () => {
+    categoryTouched = true;
+    saveDraft();
+  });
+  $("merchant").addEventListener("input", suggestCategory);
 
   /* ---------- Absenden -------------------------------------------------- */
 
@@ -521,6 +586,8 @@
       payment_method: $("payment_method").value,
       line_items: items,
     };
+    const category = $("category").value.trim();
+    if (category) payload.category = category;
     // Ortszeit ohne Zone. Ohne Offset läse die API sie als UTC — im Sommer
     // zwei Stunden daneben, bei einem Einkauf nach 22 Uhr sogar der falsche Tag.
     if ($("booked_at").value) {
@@ -601,6 +668,9 @@
     $("items").innerHTML = "";
 
     if (data.merchant && !$("merchant").value.trim()) $("merchant").value = data.merchant;
+    // Der Händler kam gerade erst aus dem Bild — die Vorbelegung hat vorher
+    // nichts gehabt, woran sie sich hätte festmachen können.
+    suggestCategory();
     if (data.total_cents !== null && !$("amount").value.trim()) {
       $("amount").value = A.centsToInput(data.total_cents);
     }
@@ -612,6 +682,7 @@
         unit: line.unit_price_cents === null ? "" : A.centsToInput(line.unit_price_cents),
         total: A.centsToInput(line.total_cents),
         credit: line.credit,
+        unsure: line.name_uncertain,
       });
       // Der Betrag steht auf dem Bon; Menge × Einzelpreis darf ihn nicht
       // nachträglich überschreiben.
@@ -623,6 +694,10 @@
 
     const teile = [`${data.lines.length} Positionen aus dem Belegbild übernommen`];
     if (data.merchant) teile.push(`Händler „${data.merchant}"`);
+    const unsicher = data.lines.filter((l) => l.name_uncertain).length;
+    if (unsicher) {
+      teile.push(`${unsicher} Bezeichnung(en) unsicher gelesen — rot markiert`);
+    }
     if (!data.total_confident) {
       teile.push("die erkannte Belegsumme geht nicht auf — bitte Summe und Zeilen prüfen");
     }
@@ -637,10 +712,10 @@
 
   /* ---------- Unbekannte einsortieren lassen ---------------------------- */
 
-  /* Schickt nur die Bezeichnungen ohne Kategorie los und schreibt daraus
+  /* Schickt nur die Bezeichnungen ohne Warengruppe los und schreibt daraus
      unbestätigte Wörterbucheinträge. Die kommen anschließend über denselben
      Lookup zurück, den die Seite ohnehin benutzt — als Vorschlag, nicht als
-     gesetzte Kategorie. Bestätigt wird mit einem Klick auf den Chip. */
+     gesetzte Warengruppe. Bestätigt wird mit einem Klick auf den Chip. */
 
   async function classifyUnknown() {
     const hint = $("ocr-hint");
@@ -652,7 +727,7 @@
     });
     if (!offen.length) {
       hint.hidden = false;
-      hint.textContent = "Keine Position ohne Kategorie — nichts einzusortieren.";
+      hint.textContent = "Keine Position ohne Warengruppe — nichts einzusortieren.";
       return;
     }
 

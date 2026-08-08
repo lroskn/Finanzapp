@@ -5,7 +5,7 @@ Debian-LXC auf Proxmox, erreichbar über Tailscale.
 
 Erfasst manuelle Buchungen und nimmt Belegbilder entgegen. Ein Beleg läuft
 durch vier Stationen: **OCR** (eigener Container mit docTR) → **Zeilenparser**
-(Wörter zu Positionen) → **Wörterbuch** (Bon-Abkürzung zu Kategorie, optional
+(Wörter zu Positionen) → **Wörterbuch** (Bon-Abkürzung zu Warengruppe, optional
 per Sprachmodell vorgeschlagen) → **Prüfseite**, wo ein Mensch bestätigt und
 bucht.
 
@@ -127,7 +127,9 @@ curl -s $BASE/health
 
 ### `GET /`
 
-HTML-Liste der letzten 50 Buchungen, nach Buchungsdatum absteigend.
+HTML-Liste der letzten 50 Buchungen, nach Buchungsdatum absteigend, mit
+Kategorie. Zeilen mit Positionen öffnen ein Detail-Fenster — siehe
+[Weboberfläche](#weboberfläche).
 
 ```bash
 curl -s $BASE/
@@ -354,7 +356,9 @@ curl -s $BASE/api/receipts/019fde70-7eb4-72d0-af1e-99fd980bf9b5/lines \
       "unit_price_cents": 690,
       "position": 0,
       "category": null,
-      "suggestions": []
+      "suggestions": [],
+      "name_conf": 0.93,
+      "name_uncertain": false
     }
   ]
 }
@@ -369,6 +373,16 @@ aufgehen.
 `total_confident: false` heißt, dass die Positionen auf die erkannte Endsumme
 nicht aufgehen — meist ein verlesener Betrag. Der Wert kommt trotzdem mit, weil
 die Differenz auf der Prüfseite die schnellste Fehlermeldung dafür ist.
+
+`name_conf` ist die **schlechteste** Wortkonfidenz in `raw_name` — Minimum, weil
+ein einzelnes kaputtes Wort die Bezeichnung unbrauchbar macht und ein Mittelwert
+es wegmitteln würde. `name_uncertain` ist der Vergleich gegen eine an echten Bons
+gemessene Schwelle (0,75); die Prüfseite umrandet solche Felder rot.
+
+> Das heißt „hier war sich die Engine unsicher", **nicht** „hier steht etwas
+> Falsches" — und umgekehrt ist ein fehlendes Kennzeichen keine Zusicherung:
+> `GroBe` statt „Große" wird mit 0,83 gemeldet und bleibt unmarkiert. Herleitung
+> der Schwelle in [CLAUDE.md](CLAUDE.md#unsicher-gelesene-bezeichnungen).
 
 `parsed: false` ist kein Fehler: dann liegt kein lesbares `ocr_raw` vor, etwa
 weil `OCR_URL` leer ist und `NoopOCR` greift.
@@ -532,7 +546,7 @@ Vier Seiten, alle ohne Token erreichbar:
 
 | Seite                | Zweck                                                    |
 | -------------------- | -------------------------------------------------------- |
-| `/`                  | Die letzten 50 Buchungen, read-only                      |
+| `/`                  | Die letzten 50 Buchungen mit Kategorie, read-only          |
 | `/neu`               | Buchung anlegen und Belegbilder hochladen                 |
 | `/pruefen`           | Warteschlange: Belege, zu denen noch keine Buchung gehört |
 | `/pruefen/{id}`      | Bild links, Positionstabelle rechts, bestätigen und buchen |
@@ -566,6 +580,37 @@ Details, die im Formular stecken:
 - **`crypto.randomUUID()` wird nicht benutzt** — die gibt es nur im Secure
   Context, und die App läuft über `http://` im Tailnet. Die UUID entsteht aus
   `crypto.getRandomValues`.
+
+### Kategorie und Detail-Fenster
+
+Jede Buchung trägt eine **Kategorie** — das Fach für den ganzen Beleg
+(`Lebensmittel`, `Restaurant`, `Drogerie`, …). Was die einzelne Bonposition ist,
+heißt dagegen **Warengruppe** (`Käse`, `Obst`) und kommt aus dem
+[Wörterbuch](#wörterbuch). Zwei Wörter für zwei Ebenen, die nie ein Topf werden
+dürfen; warum, steht in [CLAUDE.md](CLAUDE.md#kategorie-und-warengruppe).
+
+| | Kategorie | Warengruppe |
+| -------- | --------------- | ----------- |
+| Beispiel | `Lebensmittel`  | `Käse`      |
+| Gilt für | die ganze Buchung | eine Bonzeile |
+| Zu sehen | Buchungsliste   | Detail-Fenster, Prüfseite |
+
+Die Kategorie wird auf `/neu` und auf der Prüfseite gesetzt. Das Feld ist
+Freitext mit `datalist`; die Liste kommt aus `app/services/categories.py` und
+wächst um alles, was schon einmal vergeben wurde.
+
+Der **Händlername schlägt vor**: „Lidl Dienstleistung GmbH" → `Lebensmittel`,
+„dm-drogerie markt" → `Drogerie`. Wie das gedruckte Minus beim
+Gutschrift-Häkchen ist das ein Vorschlag und keine Wahrheit — er landet nur in
+einem leeren Feld und ist überschreibbar. Neue Händler ergänzt man in
+`MERCHANT_CATEGORIES`.
+
+In der Buchungsliste ist jede Zeile **mit Positionen** anklickbar (Maus,
+`Tab` + `Enter`) und öffnet ein Fenster mit allen Positionen samt Warengruppe,
+Menge, Einzelpreis und Summe. Zeilen ohne Positionen reagieren nicht.
+
+Nachträglich ändern lässt sich beides nicht: es gibt keinen Änderungsweg für
+Buchungen, nur den beim Anlegen.
 
 ### Auf dem iPhone
 
@@ -668,8 +713,14 @@ genau eine Gutschrift, ist die Abweichung exakt ihr Doppeltes.
 ## Wörterbuch
 
 `product_aliases` beantwortet genau eine Frage: was ist `BADEJUNGE SCH.`
-eigentlich? Antwort ist eine **Kategorie** (`Käse`), kein Produktname — der
+eigentlich? Antwort ist eine **Warengruppe** (`Käse`), kein Produktname — der
 Beleg zeigt weiterhin den Rohtext, so wie er gedruckt wurde.
+
+> Die Spalte heißt `category`, und die API-Felder heißen es auch. Die Ebene
+> darüber — `Lebensmittel` für den ganzen Beleg — heißt in der Oberfläche
+> [Kategorie](#kategorie-und-detail-fenster). Zwei Wörter, zwei Ebenen, dieselbe
+> Spaltenbezeichnung; die Begründung steht in
+> [CLAUDE.md](CLAUDE.md#kategorie-und-warengruppe).
 
 Es wird von Hand gefüllt und wächst mit jedem geprüften Beleg. Das ist der
 Grund, warum kein Vision-Modell pro Beleg läuft: ein Haushalt kauft im Kreis,
