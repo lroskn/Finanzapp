@@ -188,6 +188,16 @@ Eintrag — die `DO UPDATE`-Klausel trägt dafür ein `WHERE confirmed_at IS NUL
 Ohne das würde ein Durchlauf der LLM-Klassifizierung Handarbeit plattmachen,
 und zwar unbemerkt.
 
+**Unbestätigt heißt Vorschlag, auch bei exakt gleichem Schlüssel.**
+`lookup_many()` gibt einen Eintrag mit `confirmed_at IS NULL` deshalb nicht als
+`exact` zurück; er fällt in die unscharfe Suche und erscheint dort mit
+Ähnlichkeit 1,0 (`similarity(x, x)` ist auch bei kurzen Namen exakt 1). Ohne
+diese Trennung setzte eine LLM-Vermutung die Kategorie und bekäme auf der
+Prüfseite das grüne Häkchen, als hätte ein Mensch sie abgesegnet — genau der
+stille Fehler, den das Bestätigungskonzept verhindern soll. `resolve()` und
+`resolve_many()` bleiben roh und liefern beides; die Trennung sitzt in
+`lookup_many()`, weil dort die Oberfläche bedient wird.
+
 `category` ist `NOT NULL`: im Wörterbuch stehen nur Einträge, die etwas
 behaupten. „Gesehen, aber unklassifiziert" ergibt sich aus den Belegpositionen
 ohne Treffer, nicht aus NULL-Zeilen hier — sonst verstopfen OCR-Verleser die
@@ -201,8 +211,9 @@ so nistet sich OCR-Müll dauerhaft im Wörterbuch ein. `pg_trgm` fängt das übe
 Trigram-Ähnlichkeit ab (Migration 0003, nur die Extension, kein Index —
 begründet dort).
 
-- **Ein unscharfer Treffer ist ein Vorschlag, keine Auflösung.** Exakt setzt
-  die Kategorie, unscharf landet auf der Prüfseite und wartet auf einen Klick.
+- **Ein unscharfer Treffer ist ein Vorschlag, keine Auflösung.** Exakt **und
+  bestätigt** setzt die Kategorie; alles andere landet auf der Prüfseite und
+  wartet auf einen Klick.
   Eine falsche unscharfe Zuordnung kategorisiert *still* falsch; einen
   Nicht-Treffer sieht man sofort.
 - Schwelle `SIMILARITY_THRESHOLD = 0.45`, nicht der pg_trgm-Default von 0.30 —
@@ -318,6 +329,176 @@ Eine Engine liefert `needs_review` oder `failed`, **nie** `done`. Das ist keine
 Konvention mehr, sondern erzwungen: `OCRResult.__post_init__` wirft. Ein
 ausgefallener Dienst endet auf `failed` — die Datei bleibt liegen, der Status
 ist wieder aufgreifbar, und die Retention rührt nichts an, was nicht `done` ist.
+
+## Zeilenparser
+
+`app/services/receipt_lines.py` macht aus `ocr_raw` Positionsvorschläge, die
+`GET /api/receipts/{id}/lines` ausliefert und die Prüfseite in die Tabelle
+schreibt.
+
+Er liegt **nicht** in `app/ocr/`, obwohl der Vertrag dort steht:
+`tools/ocr-bakeoff/harness/metric.py` importiert aus `app/ocr/base.py`, und ein
+Parser in Reichweite des Messgerüsts wird früher oder später von ihm benutzt —
+dann misst der Bake-off den Parser statt der Engine. `metric.py:group_rows()`
+bleibt absichtlich dumm und wird nicht nachgebessert.
+
+Nichts wird gespeichert, jeder Aufruf rechnet neu (20–30 ms pro Beleg auf
+dieser Maschine, gegen 2,3 s für die Erkennung selbst). `ocr_raw` ist dauerhaft,
+die Ableitung damit reproduzierbar; ein gespeichertes Ergebnis wäre ein dritter
+Zustand zwischen „nichts" und „Buchung" und müsste bei jeder Verbesserung
+ungültig gemacht werden.
+
+### Entzerren statt Toleranz aufbohren
+
+docTR liefert mit `assume_straight_pages` **achsenparallele** Kästen — der
+Zeilenwinkel, den `OCRWord.quad` vorsieht, steht also nicht drin und muss aus
+dem Layout geschätzt werden.
+
+Ein schief gehaltener Bon verschiebt den Preis gegenüber dem Namen umso weiter,
+je breiter die Zeile ist. Auf dem Lidl-Bon sind das 37,8 px bei einer Toleranz
+von 34 px — die letzte Position verliert ihren Betrag. Das ist **keine**
+versetzte Preisspalte, sondern 2,7° Schräglage; nach Entzerrung bleiben 3,6 px.
+Gemessen über alle Bons mit `ocr_raw`: 32/37 Preiszeilen ohne, 37/37 mit.
+
+Entzerrt wird in den **Koordinaten** (`y − slope·x`), nie im Bild:
+`ocr/preprocess.py` bleibt die eine Vorverarbeitung, sonst misst der Bake-off
+etwas anderes als der Betrieb.
+
+Die Neigung schätzt ein Konsensverfahren über weit auseinanderliegende
+Wortpaare. Zwei Eigenschaften sind nicht verhandelbar:
+
+- **Vertikale Überlappung ist Pflicht.** Sonst findet die Suche eine zweite,
+  genauso konsistente Lösung — Name aus Zeile *i* mit Preis aus Zeile *i+1*.
+  Die kostete auf einem EDEKA-Bon 6 von 8 Zeilen (−4,36° statt −1,00°).
+- **Bei Gleichstand wird nicht gedreht.** Eine zu Unrecht angenommene Neigung
+  ordnet *jede* Zeile falsch zu, eine unterlassene nur die grenzwertigen. Ein
+  früherer Schätzer über die Schärfe des y-Histogramms tat genau das und las
+  einen völlig geraden Bon komplett falsch.
+
+### Was eine Position ist
+
+- **Name = alles links vom ersten Betrag.** Rechts steht die Steuerklasse
+  (`A`, `*B`, `AW`); im Wörterbuchschlüssel würde sie denselben Artikel bei
+  anderer Steuerklasse unauffindbar machen.
+- **Mengenzeilen** (`1,448 kg x 2,29 EUR/kg`) hängen an der Zeile darüber.
+  Erkennungsmerkmal: führende Ziffer **und** Mal-Zeichen **und** kein Wort, das
+  keine Einheit ist. Die dritte Bedingung ist die wichtige — Five Guys druckt
+  `1x Bacon Cheeseburger`, und ohne sie verschwände jede Position dieses Bons.
+- **Zwei Beträge in einer Zeile**: rechts steht die Summe, links der
+  Einzelpreis (`Vollkornbrötche 0,49 x 2  0,98`). Menge 1 wird nicht erfunden.
+- **Zahlungs- und MwSt-Zeilen** zählen nicht mit. Sie stehen bei Lidl *vor* der
+  letzten Zeile, die „Summe" heißt, und würden den Beleg verdoppeln.
+- Stoppwörter treffen **ganze Wörter**, nie Präfixe: `BAR` dürfte sonst
+  `Barilla`, `BON` dürfte `BONBONS` schlucken.
+
+### Die Summe wählt die Summenzeile
+
+Ein Bon hat mehrere Zeilen, die nach Endsumme aussehen, und beide naheliegenden
+Regeln sind nachweislich falsch: Lidl druckt `zu zahlen 20,82` und danach
+nochmal `Summe … 20,82` in der MwSt-Tabelle (also nicht die letzte), EDEKA
+druckt `Summe 14,60`, `Rabattcoupon 1,40`, `SUMME 13,20` (also nicht die
+erste).
+
+Deshalb entscheidet die Arithmetik: Kandidat ist der **letzte**, auf den die
+Positionen darüber aufgehen. Geht keiner auf, kommt der letzte trotzdem mit,
+markiert als `total_confident: false` — auf einem EDEKA-Bon las docTR `1,71`
+statt `11,71`, und die Differenz auf der Prüfseite ist die schnellste
+Fehlermeldung, die es dafür gibt.
+
+Dieselbe Rechnung setzt das Gutschrift-Häkchen, wo keins gedruckt ist: fehlt
+genau eine Gutschrift, ist die Abweichung **exakt ihr Doppeltes**. Findet sich
+dafür eine passende Position, ist das keine Schlüsselwort-Vermutung, sondern
+Arithmetik. Eine Gutschrift in Höhe der Endsumme wird ausgeschlossen — sonst
+„löst" der Zweig eine falsch abgegrenzte Zeilenliste auf, statt sie durchfallen
+zu lassen.
+
+Eine Schlüsselwortliste für Gutschriften gibt es bewusst **nicht**: derselbe
+Netto-Bon druckt `Leergut 1,50 EUR EW  1,50` als Belastung und
+`EW-Leergut 19%  -0,25` als Rückgabe. Ein gedrucktes Minus zählt nur, wenn es
+im selben Token steht wie der Betrag — Lidl streut einzelne Bindestriche als
+eigene Wörter über den Bon.
+
+### Vorbefüllen ist sicher, weil die Summenklammer existiert
+
+Die Prüfseite füllt die Tabelle ungefragt, sofern kein Entwurf im
+`localStorage` liegt (Handarbeit wird nie überschrieben; dafür gibt es den
+Knopf „Vorschlag neu laden"). Das ist vertretbar, weil ein Parser, der sich
+verzählt, an `sum(line_items) == amount_cents` hängenbleibt und 422 bekommt.
+Zurückhaltung würde nichts schützen, nur Tipparbeit erzeugen.
+
+Der Endpunkt löst die Positionen gleich im Wörterbuch auf (`lookup_many()`,
+ein SELECT für den ganzen Beleg). Exakt setzt die Kategorie, unscharf bleibt
+Vorschlag — dieselbe Regel wie überall. Nicht jeder Verleser wird aufgefangen:
+`GroBe` → `Große` liegt bei 0,72, `Volikombrotche` → `Vollkornbrötchen` bei
+0,22 und damit unter der Schwelle.
+
+### Testmaterial
+
+`tests/fixtures/ocr/` enthält zwei echte `ocr_raw` als Regressionsbasis (der
+schräge Lidl-Bon, der EDEKA-Bon mit Zwischensumme und Coupon). Der Netto-Bon
+liegt bewusst nicht dabei: sein `ocr_raw` enthält eine Kontonummer vom
+Zahlungsbeleg.
+
+## LLM-Klassifizierung
+
+`POST /api/aliases/classify` schickt Bezeichnungen ohne Wörterbucheintrag an
+ein Sprachmodell und schreibt die Antworten als **Vorschläge**
+(`origin='llm'`, `confirmed_at=NULL`). Ohne `ANTHROPIC_API_KEY` greift
+`NoopClassifier` und der Endpunkt antwortet 503 — die App läuft ohne den
+Dienst unverändert weiter, dieselbe Naht wie bei OCR.
+
+**Es verlassen nur Bezeichnungen und der Händlername das Haus** — kein Bild,
+kein Betrag, kein Zeitpunkt. Das ist der ganze Grund für diese Architektur
+statt eines Vision-Modells pro Beleg.
+
+Der Schritt braucht **keinen neuen Lesepfad**: er schreibt in `product_aliases`,
+und die Prüfseite fragt die Tabelle ohnehin ab. Weil unbestätigte Einträge
+nicht auflösen (siehe „Herkunft und Freigabe"), erscheint ein Vorschlag dort
+als anklickbarer Chip, nicht als gesetzte Kategorie.
+
+### Modellwahl und Kosten
+
+`claude-haiku-4-5`, konfigurierbar über `CLASSIFY_MODEL`. Die Kostenfrage
+entscheidet hier nichts: bei ~50 Namen pro Aufruf kostet die Klassifizierung
+von 1000 Bezeichnungen rund **8 Cent** auf Haiku, 38 Cent auf Opus 5 — und ein
+Haushalt produziert über die Lebensdauer der App ein paar hundert. Haiku ist
+gewählt, weil kurze Textzuordnung sein Zuschnitt ist und ein Fehlgriff hier
+billig bleibt: er landet als unbestätigter Vorschlag und kostet einen Klick.
+
+Drei Entscheidungen im Adapter (`app/llm/claude.py`):
+
+- **Ein Aufruf für viele Bezeichnungen** (`CLASSIFY_BATCH_SIZE`, Default 50).
+  Der Systemprompt amortisiert sich über 50 Positionen statt über eine — das
+  ist der Faktor, nicht die Modellwahl.
+- **Structured Outputs** (`output_config.format`) statt Parsen. Die bekannten
+  Kategorien stehen als `enum` im Schema und begrenzen die Ausgabe auf das
+  bestehende Vokabular; das verhindert Beinahe-Duplikate wie „Käse" /
+  „Käseprodukte". Neue Kategorien legt weiterhin ein Mensch an. Bei leerem
+  Wörterbuch fällt die Beschränkung weg, sonst wäre der erste Beleg nicht
+  klassifizierbar.
+- **Kein Prompt-Caching.** Die Mindestlänge für einen cachebaren Prefix ist
+  modellabhängig und bei Haiku 4.5 mit 4096 Token die höchste im Feld (Opus 5:
+  512). Dieser Systemprompt ist ein Bruchteil davon — ein `cache_control` täte
+  stillschweigend nichts (`cache_creation_input_tokens: 0`, kein Fehler) und
+  kostete beim Wachsen nur den Schreibaufschlag.
+
+Die Batch-API ist bewusst **nicht** benutzt: 50 % Rabatt auf einen zweistelligen
+Cent-Betrag rechtfertigen kein Polling und keine `custom_id`-Zuordnung.
+
+### Was übersprungen wird
+
+Jede Bezeichnung, zu der es **irgendeinen** Eintrag gibt — auch einen
+unbestätigten. Ein zweiter Durchlauf über dieselben Belege kostet damit nichts,
+und ein bereits abgelehnter Vorschlag wird nicht stur neu erzeugt. Wer neu
+klassifizieren will, löscht den Eintrag.
+
+Zugeordnet wird über den **normalisierten Namen, nicht über die Position** in
+der Antwort: ein Modell, das eine Zeile verschluckt, würde sonst alle folgenden
+Kategorien um eins verschieben, und das fiele nirgends auf.
+
+Ein `null` vom Modell ist eine gültige Antwort und kein Fehler — eine erfundene
+Kategorie kostet mehr als eine fehlende, weil sie als Vorschlag weggeklickt
+werden muss.
 
 ## Auth
 

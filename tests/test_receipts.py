@@ -90,8 +90,12 @@ async def test_gleicher_inhalt_wird_dedupliziert(
 async def test_anderer_inhalt_ist_neuer_beleg(
     client: AsyncClient, session: AsyncSession
 ) -> None:
-    await client.post("/api/receipts", files={"file": ("a.png", _png(b"a"), "image/png")}, headers=AUTH)
-    await client.post("/api/receipts", files={"file": ("b.png", _png(b"b"), "image/png")}, headers=AUTH)
+    for name in ("a", "b"):
+        await client.post(
+            "/api/receipts",
+            files={"file": (f"{name}.png", _png(name.encode()), "image/png")},
+            headers=AUTH,
+        )
     assert await _count(session) == 2
 
 

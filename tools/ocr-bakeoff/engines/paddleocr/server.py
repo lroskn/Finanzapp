@@ -57,7 +57,9 @@ def _extract(result) -> list[dict]:
         texts = page.get("rec_texts") if hasattr(page, "get") else None
         if texts is not None:
             scores = page.get("rec_scores") or []
-            polys = page.get("rec_polys") if page.get("rec_polys") is not None else page.get("dt_polys")
+            polys = page.get("rec_polys")
+            if polys is None:
+                polys = page.get("dt_polys")
             for text, score, poly in zip(texts, scores, polys or []):
                 if not str(text).strip():
                     continue

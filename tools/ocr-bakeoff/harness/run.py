@@ -70,7 +70,9 @@ def find_image(sha256: str) -> Path:
     return hits[0]
 
 
-def call_engine(client: httpx.Client, png: bytes, deg: int, model_hint: str) -> tuple[OCRPage, float]:
+def call_engine(
+    client: httpx.Client, png: bytes, deg: int, model_hint: str
+) -> tuple[OCRPage, float]:
     """Ein Bild an die Engine, Antwort in eine ``OCRPage``.
 
     Gemessen wird die Wanduhrzeit des Aufrufs, nicht das ``ms`` der Engine:

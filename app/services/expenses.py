@@ -59,7 +59,11 @@ async def create_expense(
     if idempotency_key:
         existing = await find_by_external_id(session, SOURCE_MANUAL, idempotency_key)
         if existing is not None:
-            log.info("Idempotency-Key %s bereits bekannt, gebe %s zurück", idempotency_key, existing.id)
+            log.info(
+                "Idempotency-Key %s bereits bekannt, gebe %s zurück",
+                idempotency_key,
+                existing.id,
+            )
             return existing, False
 
     transaction = Transaction(

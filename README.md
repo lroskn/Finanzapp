@@ -3,9 +3,15 @@
 Selbstgehostete Ausgabenerfassung. FastAPI + Postgres, läuft in einem
 Debian-LXC auf Proxmox, erreichbar über Tailscale.
 
-Erfasst manuelle Buchungen und nimmt Belegbilder entgegen. Die OCR-Verarbeitung
-ist als Schnittstelle vorbereitet, aber bewusst nicht implementiert — siehe
-[Belege und OCR](#belege-und-ocr).
+Erfasst manuelle Buchungen und nimmt Belegbilder entgegen. Ein Beleg läuft
+durch vier Stationen: **OCR** (eigener Container mit docTR) → **Zeilenparser**
+(Wörter zu Positionen) → **Wörterbuch** (Bon-Abkürzung zu Kategorie, optional
+per Sprachmodell vorgeschlagen) → **Prüfseite**, wo ein Mensch bestätigt und
+bucht.
+
+Jede dieser Stationen ist abschaltbar: ohne `OCR_URL` landen Uploads auf
+`skipped`, ohne `ANTHROPIC_API_KEY` fällt die Klassifizierung weg. Die App läuft
+in beiden Fällen vollständig weiter, man tippt nur mehr.
 
 Konventionen und Architekturentscheidungen stehen in [CLAUDE.md](CLAUDE.md).
 
@@ -18,6 +24,8 @@ Konventionen und Architekturentscheidungen stehen in [CLAUDE.md](CLAUDE.md).
 - [API](#api)
 - [Weboberfläche](#weboberfläche)
 - [Belege und OCR](#belege-und-ocr)
+- [Zeilenparser](#zeilenparser)
+- [Wörterbuch](#wörterbuch)
 - [Beleg-Retention](#beleg-retention)
 - [Betrieb](#betrieb)
 - [Tests](#tests)
@@ -69,16 +77,23 @@ API-Dokumentation auf <http://127.0.0.1:8000/docs>.
 Alles über Umgebungsvariablen, dokumentiert in
 [`.env.example`](.env.example). `.env` ist in `.gitignore`.
 
-| Variable             | Pflicht | Default             | Bedeutung                                   |
-| -------------------- | ------- | ------------------- | ------------------------------------------- |
-| `DATABASE_URL`       | ja      | —                   | DSN, Treiber **muss** `+asyncpg` sein       |
-| `POSTGRES_USER`      | ja      | `finance`           | muss zu `DATABASE_URL` passen               |
-| `POSTGRES_PASSWORD`  | ja      | —                   | dito                                        |
-| `POSTGRES_DB`        | ja      | `finance`           | dito                                        |
-| `API_TOKEN`          | ja      | —                   | Bearer-Token für `/api/*`                   |
-| `DATA_DIR`           | nein    | `/data`             | Belege unter `$DATA_DIR/receipts/`          |
-| `LOG_LEVEL`          | nein    | `INFO`              | `DEBUG` … `CRITICAL`                        |
-| `RECEIPT_KEEP_COUNT` | nein    | `10`                | Belegbilder, die auf der Platte bleiben     |
+| Variable              | Pflicht | Default             | Bedeutung                                  |
+| --------------------- | ------- | ------------------- | ------------------------------------------ |
+| `DATABASE_URL`        | ja      | —                   | DSN, Treiber **muss** `+asyncpg` sein      |
+| `POSTGRES_USER`       | ja      | `finance`           | muss zu `DATABASE_URL` passen              |
+| `POSTGRES_PASSWORD`   | ja      | —                   | dito                                       |
+| `POSTGRES_DB`         | ja      | `finance`           | dito                                       |
+| `API_TOKEN`           | ja      | —                   | Bearer-Token für `/api/*`                  |
+| `DATA_DIR`            | nein    | `/data`             | Belege unter `$DATA_DIR/receipts/`         |
+| `LOG_LEVEL`           | nein    | `INFO`              | `DEBUG` … `CRITICAL`                       |
+| `RECEIPT_KEEP_COUNT`  | nein    | `10`                | Belegbilder, die auf der Platte bleiben    |
+| `BIND_ADDR`           | nein    | `127.0.0.1`         | Bind-Adresse des Dev-Ports, siehe [Dev](#dev) |
+| `OCR_URL`             | nein    | — (leer)            | z. B. `http://ocr:8080`; leer = `NoopOCR`  |
+| `OCR_TIMEOUT_S`       | nein    | `120`               | Zeitgrenze pro OCR-Aufruf                  |
+| `OCR_CONF_THRESHOLD`  | nein    | `0.70`              | ab wann der OCR-Dienst die Drehung anzweifelt (im `ocr`-Container gelesen) |
+| `ANTHROPIC_API_KEY`   | nein    | — (leer)            | leer = Klassifizierung aus, Endpunkt `503` |
+| `CLASSIFY_MODEL`      | nein    | `claude-haiku-4-5`  | Modell für die Wörterbuch-Vorschläge       |
+| `CLASSIFY_BATCH_SIZE` | nein    | `50`                | Bezeichnungen pro API-Aufruf               |
 
 Ein falscher Treiber in `DATABASE_URL` oder ein ungültiges `LOG_LEVEL` bricht
 den Start sofort ab, statt später im ersten Request aufzufallen.
@@ -121,6 +136,11 @@ curl -s $BASE/
 ### `GET /neu`
 
 Formular für Buchung und Belegupload — siehe [Weboberfläche](#weboberfläche).
+
+### `GET /pruefen` und `GET /pruefen/{attachment_id}`
+
+Warteschlange der Belege ohne Buchung, und die Prüfseite dazu — siehe
+[Weboberfläche](#weboberfläche).
 
 ### `POST /api/expenses`
 
@@ -288,6 +308,206 @@ Abgelegt wird nach `$DATA_DIR/receipts/YYYY/MM/<sha256>.<ext>`. Weil der Hash
 der Dateiname ist, kann ein Doppelupload nichts überschreiben, was nicht
 ohnehin byte-gleich wäre.
 
+### `GET /api/receipts/{id}/image`
+
+Liefert das Belegbild aus, `inline`. **Liegt hinter dem Token wie alles unter
+`/api`** — ein Kassenbon zeigt Uhrzeit, Filiale und die letzten Kartenziffern,
+und bei `BIND_ADDR=0.0.0.0` hinge er sonst am ganzen LAN.
+
+```bash
+curl -s $BASE/api/receipts/019fde70-7eb4-72d0-af1e-99fd980bf9b5/image \
+  -H "Authorization: Bearer $TOKEN" -o bon.jpg
+```
+
+`404`, wenn der Beleg unbekannt ist **oder** die Retention das Bild schon
+geräumt hat (`file_path IS NULL`) — die DB-Zeile lebt dann weiter, nur die Datei
+ist weg.
+
+Deshalb holt die Prüfseite das Bild per `fetch` und hängt es als Blob-URL ins
+`<img>`: ein `src`-Attribut kann keinen `Authorization`-Header mitschicken.
+
+### `GET /api/receipts/{id}/lines`
+
+Positionsvorschläge aus dem OCR-Ergebnis, gleich im Wörterbuch aufgelöst. Wird
+bei jedem Aufruf neu gerechnet und nirgends gespeichert.
+
+```bash
+curl -s $BASE/api/receipts/019fde70-7eb4-72d0-af1e-99fd980bf9b5/lines \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "attachment_id": "019fde70-7eb4-72d0-af1e-99fd980bf9b5",
+  "ocr_status": "needs_review",
+  "parsed": true,
+  "merchant": "Lidl",
+  "total_cents": 2082,
+  "total_confident": true,
+  "slope_deg": 2.11,
+  "lines": [
+    {
+      "raw_name": "Bio Ingwer",
+      "total_cents": 117,
+      "credit": false,
+      "qty": "0.170",
+      "unit_price_cents": 690,
+      "position": 0,
+      "category": null,
+      "suggestions": []
+    }
+  ]
+}
+```
+
+`total_cents` ist überall der **gedruckte** Betrag, immer positiv — das
+Vorzeichen entsteht erst aus `credit`, und das ist eine Entscheidung des
+Menschen auf der Prüfseite. `credit` ist nur der Vorschlag dafür: gesetzt, wo
+ein Minus gedruckt stand oder wo die Positionen sonst nicht auf die Endsumme
+aufgehen.
+
+`total_confident: false` heißt, dass die Positionen auf die erkannte Endsumme
+nicht aufgehen — meist ein verlesener Betrag. Der Wert kommt trotzdem mit, weil
+die Differenz auf der Prüfseite die schnellste Fehlermeldung dafür ist.
+
+`parsed: false` ist kein Fehler: dann liegt kein lesbares `ocr_raw` vor, etwa
+weil `OCR_URL` leer ist und `NoopOCR` greift.
+
+### `POST /api/receipts/{id}/booking`
+
+Bucht einen geprüften Beleg: legt die Buchung an, verknüpft sie mit dem
+Attachment und setzt `ocr_status='done'` — in dieser App heißt das **„von einem
+Menschen geprüft"**, nicht „OCR ist durchgelaufen".
+
+```bash
+curl -s -X POST $BASE/api/receipts/019fde70-7eb4-72d0-af1e-99fd980bf9b5/booking \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "merchant": "Lidl",
+        "amount_cents": -2082,
+        "payment_method": "Kreditkarte",
+        "line_items": [
+          {"name": "Bio Ingwer",     "category": "Gemüse", "total_cents": -117},
+          {"name": "Lachsfilet",     "category": "Fisch",  "total_cents": -599},
+          {"name": "Restbetrag",                            "total_cents": -1366}
+        ]
+      }'
+```
+
+Kein `Idempotency-Key` nötig: der **sha256 des Bildes** ist die `external_id`
+unter `source='receipt'`. Ein zweites Absenden liefert `200` mit der bestehenden
+Buchung statt einer zweiten.
+
+**Positionen sind freiwillig, aber wenn sie da sind, müssen sie aufgehen:**
+`sum(line_items.total_cents) == amount_cents`, sonst `422`. Ohne diese Klammer
+fällt eine vergessene Zeile erst Monate später in einer Auswertung auf. Wer nur
+Teile einzeln erfassen will, nimmt auf der Prüfseite „Restbetrag als Position".
+
+**Auf das Vorzeichen vom Bon ist kein Verlass.** Eine Position ist negativ
+(kostet), eine Gutschrift positiv (Pfandrückgabe, Rabatt, Coupon) — EDEKA, REWE
+und Lidl drucken alle Beträge ohne Vorzeichen, Netto dagegen mit.
+
+### `GET /api/aliases/lookup`
+
+Schlägt Bon-Bezeichnungen im Wörterbuch nach. Mehrere `name`-Parameter werden in
+**einer** Abfrage aufgelöst.
+
+```bash
+curl -s -G $BASE/api/aliases/lookup \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode "name=BADEJUNCE SCH" \
+  --data-urlencode "name=MÜSLI" \
+  --data-urlencode "merchant=Lidl"
+```
+
+```json
+{
+  "results": {
+    "BADEJUNCE SCH": {
+      "key": "BADEJUNCE SCH",
+      "exact": null,
+      "suggestions": [
+        {
+          "alias": { "raw_name": "BADEJUNGE SCH", "category": "Käse", "origin": "manual" },
+          "score": 0.647
+        }
+      ]
+    },
+    "MUESLI": {
+      "key": "MUESLI",
+      "exact": { "raw_name": "MUESLI", "category": "Cerealien", "origin": "manual" },
+      "suggestions": []
+    }
+  }
+}
+```
+
+Der Schlüssel im Ergebnis ist der **normalisierte** Name, nicht der eingereichte
+Rohtext. `exact` setzt die Kategorie, `suggestions` ausdrücklich nicht — siehe
+[Wörterbuch](#wörterbuch).
+
+### `POST /api/aliases`
+
+Legt einen Eintrag an oder korrigiert ihn. Immer `origin='manual'` und
+**bestätigt** — über diesen Weg kommt nur Handarbeit herein, und die
+überschreibt auch einen bestehenden bestätigten Eintrag (du korrigierst dich
+selbst).
+
+```bash
+curl -s -X POST $BASE/api/aliases \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"raw_name": "BADEJUNGE SCH.", "category": "Käse", "merchant": null}'
+```
+
+`merchant: null` heißt „gilt bei allen Händlern" und ist der Normalfall. Einen
+Wert setzt man nur, wenn dieselbe Abkürzung bei zwei Händlern Verschiedenes
+bedeutet. `raw_name` wird serverseitig normalisiert; bleibt dabei nichts übrig
+(`"..."`), ist das ein `422`.
+
+### `POST /api/aliases/classify`
+
+Lässt unbekannte Bon-Bezeichnungen vom Sprachmodell einsortieren. Bereits
+bekannte werden serverseitig übersprungen.
+
+```bash
+curl -s -X POST $BASE/api/aliases/classify \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"names": ["BADEJUNGE SCH.", "Bio Ingwer"], "merchant": "Lidl"}'
+```
+
+```json
+{
+  "requested": 2,
+  "skipped": 0,
+  "classified": 2,
+  "undecided": 0,
+  "model": "claude",
+  "results": [
+    {
+      "raw_name": "BADEJUNGE SCH",
+      "category": "Käse",
+      "merchant": null,
+      "origin": "llm",
+      "confirmed_at": null
+    }
+  ]
+}
+```
+
+Die Antworten sind **Vorschläge**: `confirmed_at` ist `NULL`, und unbestätigte
+Einträge lösen nicht auf — auf der Prüfseite erscheinen sie als anklickbarer
+Chip, nicht als gesetzte Kategorie. Ein Klick darauf legt sie über
+`POST /api/aliases` bestätigt an.
+
+Ohne gesetzten `ANTHROPIC_API_KEY` antwortet der Endpunkt mit `503`; alles
+andere läuft unverändert weiter.
+
+**Nach draußen gehen ausschließlich die Bezeichnungen und der Händlername** —
+kein Bild, kein Betrag, kein Zeitpunkt.
+
 ### Auth
 
 ```bash
@@ -308,16 +528,22 @@ stundenlang gesucht werden.
 
 ## Weboberfläche
 
-Zwei Seiten, beide ohne Token erreichbar:
+Vier Seiten, alle ohne Token erreichbar:
 
-| Seite  | Zweck                                            |
-| ------ | ------------------------------------------------ |
-| `/`    | Die letzten 50 Buchungen, read-only              |
-| `/neu` | Buchung anlegen und Belegbilder hochladen        |
+| Seite                | Zweck                                                    |
+| -------------------- | -------------------------------------------------------- |
+| `/`                  | Die letzten 50 Buchungen, read-only                      |
+| `/neu`               | Buchung anlegen und Belegbilder hochladen                 |
+| `/pruefen`           | Warteschlange: Belege, zu denen noch keine Buchung gehört |
+| `/pruefen/{id}`      | Bild links, Positionstabelle rechts, bestätigen und buchen |
 
-`/neu` ist ein **Client der eigenen API**, kein zweiter Schreibweg. Die Seite
-liefert nur das Formular; abgeschickt wird per `fetch` gegen `/api/expenses`
-bzw. `/api/receipts` mit `Authorization: Bearer …`.
+Alle Seiten sind **Clients der eigenen API**, kein zweiter Schreibweg. Sie
+liefern nur Markup; angelegt wird per `fetch` gegen `/api/*` mit
+`Authorization: Bearer …`.
+
+> Wer hier ein serverseitiges Formular-POST auf eine offene Web-Route ergänzt,
+> macht Schreibzugriffe für jeden auf, der die Seite erreicht — bei
+> `BIND_ADDR=0.0.0.0` ist das das ganze LAN.
 
 Beim ersten Aufruf fragt die Seite nach dem Token und legt ihn im
 `localStorage` des Browsers ab. Ein `401` löscht ihn wieder und blendet das
@@ -358,16 +584,145 @@ Feld `file` vom Typ **Datei**.
 
 ## Belege und OCR
 
-Es gibt **kein** echtes OCR. `app/ocr/base.py` enthält nur den Vertrag
-(`OCREngine`-Protocol) und eine `NoopOCR`, die den Status auf `skipped` setzt.
+OCR läuft als **eigener Compose-Dienst** (`ocr/`) mit docTR und wird über
+`OCR_URL` angesprochen. Die App selbst enthält keine Bildverarbeitung — damit
+bleibt das api-Image frei von OpenCV und Torch. Ist `OCR_URL` leer, greift
+`NoopOCR` und Uploads landen auf `skipped`; die Anwendung läuft dann vollständig
+ohne den Dienst weiter.
 
-Die Verarbeitung läuft über FastAPI-`BackgroundTasks`. Die Funktionen in
-`app/ocr/tasks.py` nehmen ausschließlich IDs entgegen und öffnen ihre eigene
-Session — sie sind damit unverändert von einem echten Worker aufrufbar, sobald
-einer existiert. Eine neue Engine wird in `get_ocr_engine()` eingehängt, die
-Aufrufer bleiben unangetastet.
+> **Der OCR-Dienst darf nie einen Port nach außen bekommen.** Er hört nur im
+> Compose-Netz und hat bewusst keine eigene Authentifizierung, und ein Beleg
+> zeigt Uhrzeit, Filiale und die letzten Kartenziffern.
 
-Statuswerte: `pending` → `done` | `skipped` | `needs_review` | `failed`.
+Statuswerte: `pending` → `needs_review` | `skipped` | `failed`, und `done`
+ausschließlich durch das Buchen auf der Prüfseite. Eine Engine kann `done`
+**nicht** setzen — `OCRResult.__post_init__` wirft. Sonst würde die Retention
+Bilder wegräumen, bevor sie jemand angesehen hat.
+
+Die Verarbeitung läuft über FastAPI-`BackgroundTasks`; die Funktionen in
+`app/ocr/tasks.py` nehmen nur IDs entgegen und öffnen ihre eigene Session, sind
+also unverändert von einem echten Worker aufrufbar.
+
+### Engine-Wahl: gemessen, nicht geschätzt
+
+Vier Kandidaten an **7 echten Bons mit 50 Preiszeilen**. Maß ist nicht
+Zeichengenauigkeit, sondern *wie viele Artikelzeilen bekommen sauber ihren Preis
+zugeordnet* — Verleser fängt das Wörterbuch ohnehin ab.
+
+| Engine    | Preiszeilen | Drehung richtig | Image   | RAM     |
+| --------- | ----------- | --------------- | ------- | ------- |
+| **docTR** | **48/50**   | **7/7**         | 2500 MB | 1958 MB |
+| PaddleOCR | 42/50       | 4/7             | 2620 MB | 1609 MB |
+| RapidOCR  | 41/50       | 2/7             | 965 MB  | 797 MB  |
+| Tesseract | 30/50       | 7/7             | 392 MB  | 84 MB   |
+
+docTR ist auf **jedem einzelnen Bon ≥ jeder anderen Engine**. Die zweite Spalte
+ist mehr als die Bildlage: bei RapidOCR und PaddleOCR überlappen die
+Konfidenzbereiche für richtige und falsche Ausrichtung vollständig — sie sind
+sich bei Unsinn genauso sicher wie bei Text, und damit fehlt später jedes Signal
+dafür, wann ein Beleg schlecht gelesen wurde.
+
+Das Messgerüst bleibt lauffähig, die vollständige Auswertung steht in
+[`tools/ocr-bakeoff/ERGEBNIS.md`](tools/ocr-bakeoff/ERGEBNIS.md):
+
+```bash
+docker compose exec api python tools/ocr-bakeoff/export_groundtruth.py
+cd tools/ocr-bakeoff && ./run.sh doctr && python3 compare.py
+```
+
+Ein Beleg braucht auf dieser Maschine rund **2,3 s**.
+
+---
+
+## Zeilenparser
+
+`app/services/receipt_lines.py` macht aus `ocr_raw` Positionsvorschläge, die
+[`GET /api/receipts/{id}/lines`](#get-apireceiptsidlines) ausliefert. Nichts
+davon wird gespeichert: `ocr_raw` ist dauerhaft, die Ableitung damit jederzeit
+reproduzierbar, und jeder Aufruf rechnet neu (20–30 ms pro Beleg, gegen 2,3 s
+für die Erkennung selbst).
+
+**Entzerren statt Toleranz aufbohren.** docTR liefert achsenparallele Kästen,
+der Zeilenwinkel steht also nicht im Ergebnis. Ein schief gehaltener Bon
+verschiebt den Preis gegenüber dem Namen umso weiter, je breiter die Zeile ist:
+auf dem Lidl-Bon 37,8 px bei 34 px Toleranz — die letzte Position verliert ihren
+Betrag. Das ist keine versetzte Preisspalte, sondern 2,7° Schräglage; nach
+Entzerrung bleiben 3,6 px. Gemessen über alle Bons mit `ocr_raw`: **32/37
+Preiszeilen ohne, 37/37 mit**. Entzerrt wird in den Koordinaten (`y − slope·x`),
+nie im Bild.
+
+**Die Summe wählt die Summenzeile.** Ein Bon hat mehrere Zeilen, die nach
+Endsumme aussehen, und beide naheliegenden Regeln sind nachweislich falsch: Lidl
+druckt `zu zahlen 20,82` und danach nochmal `Summe … 20,82` in der MwSt-Tabelle
+(also nicht die letzte), EDEKA druckt `Summe 14,60`, `Rabattcoupon 1,40`,
+`SUMME 13,20` (also nicht die erste). Deshalb entscheidet die Arithmetik:
+Kandidat ist der letzte, auf den die Positionen darüber aufgehen.
+
+Dieselbe Rechnung setzt das Gutschrift-Häkchen, wo keins gedruckt ist — fehlt
+genau eine Gutschrift, ist die Abweichung exakt ihr Doppeltes.
+
+`tests/fixtures/ocr/` enthält zwei echte `ocr_raw` als Regressionsbasis.
+
+---
+
+## Wörterbuch
+
+`product_aliases` beantwortet genau eine Frage: was ist `BADEJUNGE SCH.`
+eigentlich? Antwort ist eine **Kategorie** (`Käse`), kein Produktname — der
+Beleg zeigt weiterhin den Rohtext, so wie er gedruckt wurde.
+
+Es wird von Hand gefüllt und wächst mit jedem geprüften Beleg. Das ist der
+Grund, warum kein Vision-Modell pro Beleg läuft: ein Haushalt kauft im Kreis,
+das Wörterbuch sättigt nach 20–30 Belegen.
+
+**Normalisiert schreiben, roh anzeigen.** `raw_name` steht immer normalisiert in
+der DB, und normalisiert wird ausschließlich in
+`app/services/aliases.py:normalize()`:
+
+```
+NFKC → Großbuchstaben → Umlaute falten (Ä→AE, Ö→OE, Ü→UE, ß→SS)
+     → Whitespace-Ketten zu einem Leerzeichen → Satzzeichen an den Rändern weg
+```
+
+Umlaute werden gefaltet, weil Thermodrucker inkonsistent sind — derselbe Artikel
+erscheint als `MÜSLI` und als `MUESLI`. Wer an einer zweiten Stelle
+normalisiert, produziert Einträge, die nie wieder getroffen werden und in der
+Tabelle trotzdem korrekt aussehen.
+
+**Exakt und bestätigt setzt die Kategorie. Alles andere ist ein Vorschlag.**
+
+| Zustand des Eintrags                     | Auf der Prüfseite                    |
+| ---------------------------------------- | ------------------------------------ |
+| exakter Schlüssel, `confirmed_at` gesetzt | Kategorie steht drin, grünes Häkchen |
+| exakter Schlüssel, `confirmed_at` NULL    | anklickbarer Chip (🤖 bei `origin='llm'`) |
+| unscharfer Treffer ab Ähnlichkeit 0,45    | anklickbarer Chip mit Prozentwert    |
+| kein Treffer                              | leeres Feld                          |
+
+Eine falsche Zuordnung kategorisiert *still* falsch; einen Nicht-Treffer sieht
+man sofort. Deshalb löst ein unbestätigter Eintrag nicht auf, auch wenn er den
+Schlüssel exakt trifft — sonst bekäme eine Modellvermutung das grüne Häkchen,
+als hätte ein Mensch sie abgesegnet.
+
+Unscharf gesucht wird über `pg_trgm`, Schwelle **0,45** statt des pg_trgm-Defaults
+von 0,30 — der ist für Artikelnamen zu locker. Nicht jeder Verleser wird
+aufgefangen: `GroBe` → `Große` liegt bei 0,72, `Volikombrotche` →
+`Vollkornbrötchen` bei 0,22 und damit darunter.
+
+### Vorschläge per Sprachmodell
+
+[`POST /api/aliases/classify`](#post-apialiasesclassify) schickt Bezeichnungen
+ohne Eintrag an `claude-haiku-4-5` und schreibt die Antworten als Vorschläge.
+Auf der Prüfseite gibt es dafür den Knopf **„Unbekannte einsortieren"**.
+
+Der Schritt braucht **keinen neuen Lesepfad**: er schreibt in
+`product_aliases`, und die Prüfseite fragt die Tabelle ohnehin ab.
+
+Größenordnung: rund **8 Cent pro 1000 Bezeichnungen** (Opus 5: 38 Cent), bei
+~50 Namen pro Aufruf. Ein Haushalt produziert über die Lebensdauer der App ein
+paar hundert — die Kostenfrage entscheidet hier also nichts. Deshalb kein
+Prompt-Caching (der Systemprompt liegt weit unter der Mindestlänge, die Haiku 4.5
+zum Cachen braucht) und keine Batch-API (50 % Rabatt auf einen zweistelligen
+Cent-Betrag rechtfertigen kein Polling).
 
 ---
 
@@ -386,11 +741,19 @@ Gelöscht wird ausschließlich die Datei. Die DB-Zeile bleibt bestehen,
 und die zugehörigen `line_items` bleiben dauerhaft erhalten** — das Bild ist
 wegwerfbar, das Extraktionsergebnis nicht.
 
-> **Mit der ausgelieferten `NoopOCR` räumt der Cleanup nichts ab.** Sie setzt
-> `skipped`, und `skipped` ist nicht löschbar — aus einem übersprungenen Beleg
-> wurde ja noch nichts gewonnen. Erst wenn eine echte Engine `done` setzt,
-> greift die Retention. Die Menge der löschbaren Status steht als
-> `DELETABLE_OCR_STATUSES` in `app/services/retention.py`.
+> **Solange nichts gebucht ist, räumt der Cleanup nichts ab.** Löschbar ist
+> ausschließlich `done`, und `done` setzt allein das Buchen auf der Prüfseite.
+> `needs_review` (docTR gelaufen), `skipped` (`NoopOCR`) und `failed` (Dienst
+> weg) sind alle nicht löschbar — aus keinem davon ist der Beleg fertig
+> verarbeitet.
+>
+> Das ist keine Konvention, sondern erzwungen: die löschbaren Status stehen als
+> `DELETABLE_OCR_STATUSES` in `app/services/retention.py`, `pending` und
+> `needs_review` als `PROTECTED_OCR_STATUSES` daneben, und ein Assert auf
+> Modulebene verhindert, dass sich die Mengen je überschneiden. Deshalb braucht
+> die Retention keine zusätzliche Bedingung für ungeprüfte Bilder: die Prüfseite
+> braucht das Bild, und solange niemand geprüft hat, steht der Beleg nicht auf
+> `done`.
 
 Weil geschützte Belege das Schonfenster mitbelegen, können zeitweise mehr als
 `RECEIPT_KEEP_COUNT` Dateien auf der Platte liegen. Das ist gewollt: ein nicht
@@ -508,10 +871,19 @@ Verhalten von `NULL` in Unique-Constraints sind genau die Eigenschaften, auf
 denen dieses Datenmodell aufbaut. Das Schema entsteht per `alembic upgrade
 head`, damit die Migration bei jedem Lauf mitgeprüft wird.
 
-Abgedeckt: Idempotenz von `POST /api/expenses`, sha256-Duplikaterkennung beim
-Upload, Auth (401 ohne und mit falschem Token), kaufmännische Cent-Rundung,
-Paginierung samt stabiler Sortierung, und die Retention-Regeln inklusive der
-Zusicherung, dass geschützte Status nicht löschbar sind.
+226 Tests. Abgedeckt: Idempotenz von `POST /api/expenses`,
+sha256-Duplikaterkennung beim Upload, Auth (401 ohne und mit falschem Token),
+kaufmännische Cent-Rundung, Paginierung samt stabiler Sortierung, die
+Retention-Regeln inklusive der Zusicherung, dass geschützte Status nicht
+löschbar sind, die Summenklammer beim Buchen, Normalisierung und
+Vorrangregel im Wörterbuch, der Zeilenparser (Regeln an gebauten Seiten plus
+zwei echte `ocr_raw` als Regressionsbasis) und die LLM-Klassifizierung.
+
+> **Kein Test spricht mit einem externen Dienst.** `tests/conftest.py` leert
+> `OCR_URL` und `ANTHROPIC_API_KEY` hart, unabhängig davon, was in `.env` steht:
+> sonst schickte jeder Testupload sein Bild an den echten docTR-Dienst (53 s
+> statt 19 s Laufzeit) und jeder Klassifizierungstest kostete Geld. Wo ein
+> OCR- oder LLM-Ergebnis gebraucht wird, steht ein Doppel im Test.
 
 Mit `TEST_DATABASE_URL` lässt sich eine abweichende Test-DB setzen.
 
@@ -519,10 +891,14 @@ Mit `TEST_DATABASE_URL` lässt sich eine abweichende Test-DB setzen.
 
 ## Nicht enthalten
 
-Bankanbindung, PayPal, Splitwise, echtes OCR, Kategorien-Verwaltung, Budgets,
-Multi-User, Reverse Proxy.
+Bankanbindung, PayPal, Splitwise, Kategorien-Verwaltung, Budgets, Multi-User,
+Reverse Proxy. Ebenso: Ändern und Löschen von Buchungen, und das Abrufen einer
+einzelnen Buchung.
 
 Die Struktur ist dafür offen: neue Importquellen bekommen einen neuen
-`source`-Wert statt einer neuen Tabelle, OCR hängt sich an `get_ocr_engine()`,
-und `attachments.transaction_id` ist bewusst `NULL`-bar, damit ein Beleg vor
-seiner Buchung existieren kann.
+`source`-Wert statt einer neuen Tabelle, Engines hängen sich an
+`get_ocr_engine()` bzw. `get_classifier()`, und `attachments.transaction_id` ist
+bewusst `NULL`-bar, damit ein Beleg vor seiner Buchung existieren kann.
+
+Nicht vorauseilend anfangen — die Offenheit ist der Punkt, nicht die
+Implementierung.

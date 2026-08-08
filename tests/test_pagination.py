@@ -22,7 +22,11 @@ async def _create(client: AsyncClient, **overrides) -> dict:
 async def _seed_days(client: AsyncClient, count: int) -> list[dict]:
     """count Buchungen, je einen Tag auseinander, aufsteigend im Datum."""
     return [
-        await _create(client, booked_at=f"2026-01-{day:02d}T12:00:00+00:00", amount_cents=-100 * day)
+        await _create(
+            client,
+            booked_at=f"2026-01-{day:02d}T12:00:00+00:00",
+            amount_cents=-100 * day,
+        )
         for day in range(1, count + 1)
     ]
 

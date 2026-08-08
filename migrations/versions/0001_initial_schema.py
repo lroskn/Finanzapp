@@ -110,7 +110,9 @@ def upgrade() -> None:
     )
     op.create_index("ix_attachments_transaction_id", "attachments", ["transaction_id"])
     # Deckt die Retention-Abfrage ab: nach Status filtern, nach Alter sortieren.
-    op.create_index("ix_attachments_ocr_status_created_at", "attachments", ["ocr_status", "created_at"])
+    op.create_index(
+        "ix_attachments_ocr_status_created_at", "attachments", ["ocr_status", "created_at"]
+    )
 
 
 def downgrade() -> None:
