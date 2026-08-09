@@ -15,6 +15,22 @@
       --line: #e5e7eb;
       --neg: #b91c1c;
       --pos: #15803d;
+
+      /* Ringfarben der Auswertung: eine Ordinal-Rampe in einem Hue, kräftig →
+         hell mit fallendem Anteil. Bewusst keine acht bunten Kategoriefarben —
+         gemessen mit dem Palettenprüfer gegen genau diese Flächen bestehen von
+         der kategorialen Palette nur vier Farben gleichzeitig die Prüfung auf
+         Farbfehlsichtigkeit (jede fünfte fällt in beiden Modi durch), und vier
+         Segmente sind zu wenig. Eine Rampe behauptet ohnehin keine Identität:
+         die tragen hier die Namen in der Legende. --ring-rest ist neutral, weil
+         „Sonstiges" keine Kategorie ist.
+         Geprüft (Schrittabstand, Monotonie, Kontrast) gegen --bg beider Modi. */
+      --ring-1: #0d366b;
+      --ring-2: #1c5cab;
+      --ring-3: #2a78d6;
+      --ring-4: #5598e7;
+      --ring-5: #86b6ef;
+      --ring-rest: #898781;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -24,6 +40,15 @@
         --line: #2c2f36;
         --neg: #f87171;
         --pos: #4ade80;
+
+        /* Kein automatisches Umdrehen: eigene Stufen derselben Rampe, für den
+           dunklen Grund ausgewählt und dagegen geprüft. */
+        --ring-1: #cde2fb;
+        --ring-2: #86b6ef;
+        --ring-3: #3987e5;
+        --ring-4: #256abf;
+        --ring-5: #184f95;
+        --ring-rest: #898781;
       }
     }
     * { box-sizing: border-box; }
@@ -157,12 +182,125 @@
     dialog tfoot th, dialog tfoot td { border-bottom: 0; font-weight: 600; }
     dialog .close { margin-top: 1rem; }
     dialog .close button { width: auto; }
+
+    /* ---- Auswertung ------------------------------------------------------ */
+
+    /* Eine Filterzeile über allem, was sie betrifft — nie ein Filter in einer
+       einzelnen Diagrammkarte. */
+    .filterbar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center;
+                 justify-content: space-between; margin-bottom: 1.25rem; }
+    .filterbar .seg { margin: 0; }
+    .filterbar .seg a {
+      flex: 0 0 auto; padding: .45rem .9rem; font-size: .85rem; text-decoration: none;
+      color: var(--muted); background: var(--bg); border: 1px solid var(--line);
+    }
+    .filterbar .seg a:first-child { border-radius: 6px 0 0 6px; }
+    .filterbar .seg a:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+    .filterbar .seg a.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+    .pager { display: flex; align-items: center; gap: .6rem; font-size: .9rem; }
+    .pager a, .pager .off {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 2rem; height: 2rem; border: 1px solid var(--line); border-radius: 6px;
+      color: var(--fg); text-decoration: none; font-size: 1.1rem; line-height: 1;
+    }
+    .pager .off { color: var(--line); }
+    .hint.warn { color: var(--neg); }
+
+    .card { border: 1px solid var(--line); border-radius: 10px;
+            padding: 1rem 1.1rem; margin-bottom: 1.25rem; }
+    .card h2 { font-size: 1rem; margin: 0 0 .2rem; }
+    .card h3 { font-size: .85rem; color: var(--muted); margin: 1.2rem 0 .4rem;
+               text-transform: uppercase; letter-spacing: .04em; }
+    .card > .sub { margin-bottom: 1rem; }
+    details.card > summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+    .split-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+    @media (max-width: 46rem) { .split-2 { grid-template-columns: 1fr; } }
+    td.muted { color: var(--muted); font-size: .8rem; }
+
+    /* Kennzahlen. Große Zahlen bekommen proportionale Ziffern —
+       tabular-nums lässt sie in dieser Größe auseinanderfallen. */
+    .tiles { display: grid; grid-template-columns: repeat(4, 1fr);
+             gap: .75rem; margin-bottom: 1.25rem; }
+    @media (max-width: 46rem) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+    .tile { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .8rem;
+            display: flex; flex-direction: column; gap: .15rem; }
+    .tile .k { font-size: .72rem; color: var(--muted);
+               text-transform: uppercase; letter-spacing: .04em; }
+    .tile .v { font-size: 1.15rem; font-weight: 600; }
+    .tile .d { font-size: .75rem; color: var(--muted); }
+
+    .ring-layout { display: grid; grid-template-columns: 14rem minmax(0, 1fr);
+                   gap: 1.5rem; align-items: center; }
+    @media (max-width: 46rem) { .ring-layout { grid-template-columns: 1fr; } }
+    .ring-wrap { position: relative; width: 14rem; max-width: 100%; margin: 0 auto; }
+    .ring-note { margin: 1rem 0 0; font-size: .78rem; color: var(--muted);
+                 border-top: 1px solid var(--line); padding-top: .7rem; }
+    .ring-note strong { color: var(--fg); font-weight: 600; }
+    .ring { display: block; width: 100%; height: auto; }
+    .ring circle { fill: none; stroke-width: 20; transform: rotate(-90deg);
+                   transform-origin: 50% 50%; }
+    .ring .track { stroke: var(--line); stroke-width: 20; }
+    /* Zuordnung Segment ↔ Legendenzeile beim Überfahren: alles andere tritt
+       zurück. Ersetzt keinen Wert — Betrag und Anteil stehen fest in der
+       Legende und in der Tabelle, nicht nur in einem Tooltip. */
+    .ring .seg, .legend button { transition: opacity .12s ease; }
+    .ring-card.focused .ring .seg:not(.on),
+    .ring-card.focused .legend button:not(.on) { opacity: .3; }
+    /* Der Text muss in das Loch des Rings passen, nicht in sein Quadrat: bei
+       r=60 und 20 Strichbreite ist das Loch 62 % der Breite, und weil es rund
+       ist, bleibt an den Ecken noch weniger. Deshalb das enge Padding — und
+       deshalb steht der erklärende Satz unter dem Ring statt darin. */
+    .ring-center {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: .05rem; text-align: center;
+      padding: 0 2.5rem; pointer-events: none; overflow-wrap: anywhere;
+    }
+    .ring-center .k { font-size: .6rem; color: var(--muted);
+                      text-transform: uppercase; letter-spacing: .04em; }
+    .ring-center .k.split { margin-top: .4rem; }
+    .ring-center .k.strong { font-size: .8rem; color: var(--fg); letter-spacing: 0;
+                             text-transform: none; }
+    /* Proportionale Ziffern: tabular-nums lässt große Zahlen auseinanderfallen. */
+    .ring-center .hero { font-size: 1.05rem; font-weight: 600; line-height: 1.2; }
+
+    .legend { list-style: none; margin: 0; padding: 0; }
+    .legend li + li { border-top: 1px solid var(--line); }
+    .legend button {
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+      align-items: center; gap: .6rem; width: 100%; padding: .45rem .2rem;
+      background: none; border: 0; border-radius: 4px; color: var(--fg);
+      font: inherit; font-size: .875rem; font-weight: 400; text-align: left;
+      cursor: pointer;
+    }
+    .legend button:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+    .legend .swatch { width: .7rem; height: .7rem; border-radius: 3px; }
+    .legend .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .legend .val, .legend .share { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .legend .share { color: var(--muted); width: 3.6rem; text-align: right; }
+
+    .chart-legend { display: flex; gap: 1rem; margin: 0 0 .6rem;
+                    font-size: .8rem; color: var(--muted); }
+    .chart-legend .swatch { display: inline-block; width: .6rem; height: .6rem;
+                            border-radius: 2px; margin-right: .35rem; }
+    .swatch.neg-bg { background: var(--neg); }
+    .swatch.pos-bg { background: var(--pos); }
+
+    .bars { display: block; width: 100%; min-width: 34rem; height: auto; }
+    .bars .axis { stroke: var(--line); stroke-width: 1; }
+    .bars .bar.exp { fill: var(--neg); }
+    .bars .bar.inc { fill: var(--pos); }
+    /* Trefferfläche über der ganzen Monatsspalte statt auf dem 10-px-Balken. */
+    .bars .hit { fill: transparent; }
+    .bars a:hover .hit { fill: color-mix(in srgb, var(--fg) 6%, transparent); }
+    .bars a:focus-visible .hit { fill: color-mix(in srgb, var(--fg) 10%, transparent); }
+    .bars .tick { fill: var(--muted); font-size: 11px; text-anchor: middle; }
   </style>
 </head>
 <body>
   <main>
     <nav>
       <a href="/" {% if page == "index" %}class="active"{% endif %}>Buchungen</a>
+      <a href="/auswertung" {% if page == "auswertung" %}class="active"{% endif %}>Auswertung</a>
       <a href="/neu" {% if page == "neu" %}class="active"{% endif %}>Erfassen</a>
       <a href="/pruefen" {% if page == "pruefen" %}class="active"{% endif %}>Prüfen</a>
     </nav>

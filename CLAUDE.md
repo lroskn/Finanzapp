@@ -722,6 +722,91 @@ Die Fußzeile des Fensters zeigt `transactions.amount_cents`, nicht die Summe de
 Zeilen darüber. Beide sind beim Buchen gleich — dafür sorgt die Summenklammer —
 und der gespeicherte Betrag ist die Quelle, nicht eine nachgerechnete Zahl.
 
+## Auswertung
+
+`/auswertung` zeigt einen Monat oder ein Jahr: vier Kennzahlen, einen Ring
+„wohin geht das Geld", zwölf Monatsbalken und zwei Ranglisten. Gerechnet wird
+in `app/services/reporting.py`, acht Aggregate, keine Schleife über Buchungen.
+
+**Die große Zahl in der Mitte ist kein Kontostand.** Sie ist die Summe aller je
+erfassten Buchungen. Einen Kontostand kann diese App nicht kennen — es gibt
+keine Bankanbindung, und es soll auch keine geben (siehe „Bewusst nicht
+gebaut"). Wer einen will, bucht einmalig einen Anfangsbestand als ganz normale
+Buchung (`source='manual'`); ab dann *ist* die Summe der Kontostand, solange
+wirklich alles erfasst wird. Der Satz unter dem Ring sagt das ausdrücklich, und
+er gehört dorthin: eine große Zahl ohne Beschriftung wird als Kontostand
+gelesen, egal was man gemeint hat.
+
+Der Ring zeigt eine Periode, die Mitte einen Bestand. Zwei verschiedene Dinge in
+einem Bild sind vertretbar — unbeschriftet wären sie eine Falle.
+
+### Ausgaben sind hier positiv
+
+In der DB ist eine Ausgabe negativ. Diese Seite beantwortet „wohin geht das
+Geld", und ein Ring aus lauter Minuszeichen ist nur Lärm. Gedreht wird genau
+einmal, in den Aggregaten. Ein Wert, der danach *trotzdem* negativ ist, bedeutet
+etwas: die Warengruppe hat unterm Strich Geld zurückgebracht (Pfand, Coupon).
+
+### Monatsgrenzen sind menschlich
+
+`REPORT_TZ = Europe/Berlin`. Eine Buchung vom 1. März 00:30 Berliner Zeit steht
+als 28. Februar 23:30 in der DB und gehört trotzdem in den März. Die
+Periodengrenzen werden lokal gebildet und erst dann nach UTC gedreht; die
+Monatsbalken gruppieren über `booked_at AT TIME ZONE 'Europe/Berlin'`. Die
+Sommerzeit fällt nie auf einen Monatsersten, deshalb ist der Aufbau eindeutig.
+
+### Eine Währung, nicht alle addiert
+
+`amount_cents` über verschiedene `currency`-Werte zu summieren ergibt eine Zahl
+ohne Bedeutung. Leitwährung ist die mit den **meisten Buchungen** (nicht der
+größten Summe — eine einzelne Urlaubsrechnung soll die Seite nicht übernehmen),
+alles andere steht als Hinweis daneben.
+
+### Kategorie im Ring, Warengruppe im Fenster
+
+Dieselben zwei Ebenen wie überall, hier zum ersten Mal übereinander. Der Ring
+läuft über `transactions.category` — das deckt *jede* Buchung ab, und die
+Ringsumme ist damit die Ausgabe der Periode. Über `line_items.category` wäre er
+feiner und **still unvollständig**: Positionen sind freiwillig, eine Handeingabe
+ohne Elemente fehlte dann, ohne dass es auffällt.
+
+Der Klick auf ein Segment öffnet die Warengruppen darin. Diese Aufschlüsselung
+geht **immer** auf die Segmentsumme auf, notfalls über drei Resteimer: „ohne
+Warengruppe" (Position ohne Wörterbucheintrag), „ohne Elemente" (Buchung ohne
+Positionen) und „nicht zugeordnet" (Position ohne Betrag). Eine Liste, die
+weniger zeigt als der Ring behauptet, lässt genau die Lücke offen, die man auf
+einer Auswertungsseite sucht.
+
+### Warum der Ring einfarbig verläuft
+
+Nicht Geschmack, gemessen. Gegen die Flächen dieser App bestehen von einer
+kategorialen Acht-Farben-Palette nur **vier Farben gleichzeitig** die Prüfung
+auf Farbfehlsichtigkeit — jede fünfte Farbe fällt in mindestens einem der beiden
+Modi durch (Normalsicht-ΔE 7,8–13,2 gegen die Schwelle 15). Vier Segmente sind
+für diese Seite zu wenig.
+
+Deshalb eine **Ordinal-Rampe in einem Farbton**, kräftig → hell mit fallendem
+Anteil, plus ein neutrales Grau für „Sonstiges". Die Rampe behauptet damit gar
+keine Identität — die tragen die Namen in der Legende daneben. Das ist auch der
+Grund, warum ein Umsortieren der Kategorien von Monat zu Monat hier kein Problem
+ist: eine Farbe, die nie „Lebensmittel" bedeutet hat, kann auch nichts Falsches
+mehr bedeuten.
+
+Fünf farbige Segmente, alles Weitere wird zu „Sonstiges" gebündelt. Ab etwa
+sieben Farbklassen verschwimmen benachbarte, und zwanzig Segmente sind Konfetti.
+
+Die Prozentanteile summieren sich auf **exakt 100,0 %** — der letzte trägt die
+Rundungsdifferenz. Steht unter einer Legende erst einmal „99,7 %", glaubt
+niemand mehr der Tabelle.
+
+### Kein zweiter Lesepfad
+
+Alles wird serverseitig gerendert, das Drilldown-Fenster wie in der
+Buchungsliste als `<template>` pro Segment. Kein Token, kein `fetch`, und die
+Formatierung von Geld bleibt im Template. Jede Grafik hat ihren Tabellenzwilling
+unter „Zahlen als Tabelle" — die Fassung, die ohne Farbe, ohne Maus und im
+Ausdruck funktioniert.
+
 ## Befehle
 
 Alles läuft über Docker Compose. Der LXC-Host braucht kein Python.

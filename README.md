@@ -135,6 +135,19 @@ Kategorie. Zeilen mit Positionen öffnen ein Detail-Fenster — siehe
 curl -s $BASE/
 ```
 
+### `GET /auswertung`
+
+Einnahmen und Ausgaben eines Monats oder Jahres, mit Ringdiagramm nach
+Kategorie — siehe [Weboberfläche](#weboberfläche).
+
+```bash
+curl -s "$BASE/auswertung?zeitraum=monat&p=2026-07"
+curl -s "$BASE/auswertung?zeitraum=jahr&p=2026"
+```
+
+Unbrauchbare Parameter fallen still auf den laufenden Monat zurück; die Seite
+ist eine Anzeige und beantwortet einen Tippfehler nicht mit `422`.
+
 ### `GET /neu`
 
 Formular für Buchung und Belegupload — siehe [Weboberfläche](#weboberfläche).
@@ -542,11 +555,12 @@ stundenlang gesucht werden.
 
 ## Weboberfläche
 
-Vier Seiten, alle ohne Token erreichbar:
+Fünf Seiten, alle ohne Token erreichbar:
 
 | Seite                | Zweck                                                    |
 | -------------------- | -------------------------------------------------------- |
 | `/`                  | Die letzten 50 Buchungen mit Kategorie, read-only          |
+| `/auswertung`        | Monat/Jahr: Kennzahlen, Ring nach Kategorie, zwölf Monate  |
 | `/neu`               | Buchung anlegen und Belegbilder hochladen                 |
 | `/pruefen`           | Warteschlange: Belege, zu denen noch keine Buchung gehört |
 | `/pruefen/{id}`      | Bild links, Positionstabelle rechts, bestätigen und buchen |

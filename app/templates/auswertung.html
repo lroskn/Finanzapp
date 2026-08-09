@@ -1,0 +1,399 @@
+{% extends "base.html" %}
+
+{% block title %}Auswertung{% endblock %}
+
+{% block content %}
+  {% set p = report.period %}
+  <h1>Auswertung</h1>
+  <p class="sub">
+    {% if report.has_data %}
+      {{ p.label }} · {{ report.transaction_count }} Buchung{{ "" if report.transaction_count == 1 else "en" }}
+    {% else %}
+      {{ p.label }} — in diesem Zeitraum ist nichts erfasst.
+    {% endif %}
+  </p>
+
+  {# Eine Filterzeile über allem, was sie betrifft. Kein Filter in einer
+     einzelnen Karte — sonst zeigen zwei Diagramme nebeneinander verschiedene
+     Zeiträume und niemand merkt es. #}
+  <div class="filterbar">
+    <div class="seg">
+      <a class="{{ 'on' if p.kind == 'month' }}"
+         href="/auswertung?zeitraum=monat">Monat</a>
+      <a class="{{ 'on' if p.kind == 'year' }}"
+         href="/auswertung?zeitraum=jahr">Jahr</a>
+    </div>
+    <div class="pager">
+      <a href="/auswertung?zeitraum={{ zeitraum }}&amp;p={{ p.prev_key }}"
+         title="Zeitraum davor" aria-label="Zeitraum davor">‹</a>
+      <strong>{{ p.label }}</strong>
+      {% if p.next_key %}
+        <a href="/auswertung?zeitraum={{ zeitraum }}&amp;p={{ p.next_key }}"
+           title="Zeitraum danach" aria-label="Zeitraum danach">›</a>
+      {% else %}
+        {# Der nächste Zeitraum hat noch nicht angefangen. Ein Knopf dorthin
+           führt garantiert auf eine leere Seite. #}
+        <span class="off" aria-hidden="true">›</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if report.other_currencies %}
+    <p class="hint warn">
+      Ausgewertet wird nur {{ report.currency }}. Nicht enthalten:
+      {% for code, saldo in report.other_currencies %}
+        {{ saldo | cents(code) }}{{ ", " if not loop.last }}
+      {% endfor %}.
+      Beträge verschiedener Währungen zu addieren ergäbe eine Zahl ohne Bedeutung.
+    </p>
+  {% endif %}
+
+  {# Kennzahlen. Vier Zahlen, die keine Kurve brauchen — ein Diagramm für einen
+     einzelnen Wert ist der häufigste Weg, einen Punkt zu verfehlen. #}
+  <div class="tiles">
+    <div class="tile">
+      <span class="k">Einnahmen</span>
+      <span class="v pos">{{ report.income_cents | cents(report.currency) }}</span>
+    </div>
+    <div class="tile">
+      <span class="k">Ausgaben</span>
+      <span class="v neg">{{ report.expense_cents | cents(report.currency) }}</span>
+      {% set delta = report.expense_delta_cents %}
+      {% if delta is not none %}
+        <span class="d {{ 'neg' if delta > 0 else 'pos' }}">
+          {{ "▲" if delta > 0 else "▼" }}
+          {{ delta | abs | cents(report.currency) }} gegenüber
+          {{ "dem Vormonat" if p.kind == "month" else "dem Vorjahr" }}
+        </span>
+      {% endif %}
+    </div>
+    <div class="tile">
+      <span class="k">Saldo {{ "Monat" if p.kind == "month" else "Jahr" }}</span>
+      <span class="v {{ 'pos' if report.saldo_cents >= 0 else 'neg' }}">
+        {{ report.saldo_cents | cents(report.currency) }}
+      </span>
+    </div>
+    <div class="tile">
+      <span class="k">Ø pro Tag</span>
+      <span class="v">{{ report.avg_expense_cents | cents(report.currency) }}</span>
+      <span class="d">über {{ p.elapsed_days }} Tag{{ "" if p.elapsed_days == 1 else "e" }}</span>
+    </div>
+  </div>
+
+  {% if report.categories %}
+    <section class="card ring-card" id="ring">
+      <h2>Wohin das Geld geht</h2>
+      <p class="sub">
+        Kategorie der ganzen Buchung, nicht Warengruppe der einzelnen Position.
+        Ein Klick öffnet die Warengruppen darin.
+      </p>
+
+      <div class="ring-layout">
+        <div class="ring-wrap">
+          {# Ein Kreis pro Segment, Länge über stroke-dasharray. Kein
+             Pfad-Gerechne, und die 2-px-Lücke zwischen den Flächen entsteht
+             dadurch von selbst — ein Rahmen um jede Fläche wäre lauter. #}
+          <svg viewBox="0 0 160 160" class="ring" role="img"
+               aria-label="Ausgaben nach Kategorie, {{ p.label }}. Die Werte stehen daneben in der Legende.">
+            <circle class="track" cx="80" cy="80" r="60" />
+            {% for s in report.categories %}
+              <circle class="seg" data-slice="{{ s.key }}"
+                      cx="80" cy="80" r="60"
+                      stroke="{{ s.color }}"
+                      stroke-dasharray="{{ s.dash }} {{ ring_circumference - s.dash }}"
+                      stroke-dashoffset="{{ s.offset }}">
+                <title>{{ s.label }}: {{ s.cents | cents(report.currency) }} ({{ s.share | pct }})</title>
+              </circle>
+            {% endfor %}
+          </svg>
+
+          {# Die große Zahl gehört nicht zum Ring: der Ring zeigt einen
+             Zeitraum, der Saldo einen Bestand. Deshalb steht beides
+             beschriftet da und nicht nur eine nackte Zahl. #}
+          <div class="ring-center">
+            <span class="k">Saldo gesamt</span>
+            <span class="hero {{ 'pos' if report.cumulative_cents >= 0 else 'neg' }}">
+              {{ report.cumulative_cents | cents(report.currency) }}
+            </span>
+            <span class="k split">Ausgaben</span>
+            <span class="k strong">{{ report.expense_cents | cents(report.currency) }}</span>
+          </div>
+        </div>
+
+        {# Die Legende ist hier zugleich die Beschriftung: die Farbe der Rampe
+           behauptet keine Identität, die Namen stehen daneben. #}
+        <ul class="legend">
+          {% for s in report.categories %}
+            <li>
+              <button type="button" data-slice="{{ s.key }}" data-detail="detail-{{ s.key }}"
+                      aria-haspopup="dialog">
+                <span class="swatch" style="background: {{ s.color }}"></span>
+                <span class="name">{{ s.label }}</span>
+                <span class="val">{{ s.cents | cents(report.currency) }}</span>
+                <span class="share">{{ s.share | pct }}</span>
+              </button>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      {# Steht unter dem Ring und nicht im Loch: dort ist Platz für einen ganzen
+         Satz, und diese Einschränkung gehört ausgeschrieben statt angedeutet. #}
+      <p class="ring-note">
+        <strong>Saldo gesamt</strong> ist die Summe aller erfassten Buchungen
+        {%- if report.first_booked_at %} seit dem
+          {{ report.first_booked_at.strftime("%d.%m.%Y") }}{% endif %} —
+        kein Kontostand. Die App kennt nur, was hier eingetragen wurde.
+      </p>
+    </section>
+  {% endif %}
+
+  {% if report.month_peak_cents %}
+    <section class="card">
+      <h2>Zwölf Monate</h2>
+      <p class="sub">Ein Klick auf einen Monat wertet ihn aus.</p>
+
+      <p class="chart-legend">
+        <span><i class="swatch neg-bg"></i>Ausgaben</span>
+        <span><i class="swatch pos-bg"></i>Einnahmen</span>
+      </p>
+
+      {# Der viewBox ist so gewählt, dass er ungefähr in Bildschirmpixeln
+         gemessen wird: sonst skaliert der Browser die Achsenbeschriftung mit
+         und aus 7 px werden 20. Gruppe 75 px, Balken 28 px, dazwischen 4 px
+         Hintergrund als Trennung — kein Rahmen um die Flächen. #}
+      {% set peak = report.month_peak_cents %}
+      {% set plot = 120 %}
+      <div class="scroll">
+        <svg viewBox="0 0 900 148" class="bars" role="img"
+             aria-label="Einnahmen und Ausgaben der letzten zwölf Monate. Die Werte stehen unten in der Tabelle.">
+          {# Grundlinie als Haarlinie, keine Gitternetzlinien: bei zwölf
+             Balkenpaaren trägt die Tabelle darunter die genauen Werte. #}
+          <line class="axis" x1="0" y1="120.5" x2="900" y2="120.5" />
+          {% for m in report.months %}
+            {% set g = loop.index0 * 75 %}
+            {# Mindesthöhe 2: ein Monat mit 3,40 € neben einem mit 900 € käme
+               sonst auf 0,3 px und sähe leer aus — ein Balken, der etwas
+               behauptet, muss auch sichtbar sein. #}
+            {% set he = [(m.expense_cents * plot / peak) | round(1), 2] | max %}
+            {% set hi = [(m.income_cents * plot / peak) | round(1), 2] | max %}
+            <a href="/auswertung?zeitraum=monat&amp;p={{ m.key }}">
+              <rect class="hit" x="{{ g }}" y="0" width="75" height="134" />
+              {% if m.expense_cents %}
+                <rect class="bar exp" x="{{ g + 8 }}" y="{{ 120 - he }}" width="28"
+                      height="{{ he }}" rx="{{ 4 if he > 8 else 0 }}" />
+              {% endif %}
+              {% if m.income_cents %}
+                <rect class="bar inc" x="{{ g + 40 }}" y="{{ 120 - hi }}" width="28"
+                      height="{{ hi }}" rx="{{ 4 if hi > 8 else 0 }}" />
+              {% endif %}
+              <text class="tick" x="{{ g + 38 }}" y="136">{{ m.label }}</text>
+              <title>{{ m.label }}: Ausgaben {{ m.expense_cents | cents(report.currency) }}, Einnahmen {{ m.income_cents | cents(report.currency) }}</title>
+            </a>
+          {% endfor %}
+        </svg>
+      </div>
+      {# Statt einer Zahl an jedem Balken — die liest niemand — einmal der
+         Maßstab. Die genauen Werte stehen in der Tabelle darunter. #}
+      <p class="hint">Höchster Balken: {{ peak | cents(report.currency) }}</p>
+    </section>
+  {% endif %}
+
+  {% if report.merchants or report.groups %}
+    <div class="split-2">
+      {% if report.merchants %}
+        <section class="card">
+          <h2>Top-Händler</h2>
+          <table>
+            <tbody>
+              {% for r in report.merchants %}
+                <tr>
+                  <td>{{ r.label }}</td>
+                  <td class="muted">{{ r.count }}×</td>
+                  <td class="amount">{{ r.cents | cents(report.currency) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </section>
+      {% endif %}
+      {% if report.groups %}
+        <section class="card">
+          <h2>Top-Warengruppen</h2>
+          <p class="sub">Aus den Positionen — nur Buchungen mit Elementen.</p>
+          <table>
+            <tbody>
+              {% for r in report.groups %}
+                <tr>
+                  <td>{{ r.label }}</td>
+                  <td class="amount">{{ r.cents | cents(report.currency) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </section>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if report.has_data %}
+    {# Jede Grafik hat ihren Tabellenzwilling. Das ist die Fassung, die ohne
+       Farbe, ohne Maus und im Ausdruck funktioniert. #}
+    <details class="card">
+      <summary>Zahlen als Tabelle</summary>
+
+      {% if report.categories %}
+        <h3>Ausgaben nach Kategorie · {{ p.label }}</h3>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr><th>Kategorie</th><th class="amount">Betrag</th><th class="amount">Anteil</th></tr>
+            </thead>
+            <tbody>
+              {% for s in report.categories %}
+                <tr>
+                  <td>{{ s.label }}</td>
+                  <td class="amount">{{ s.cents | cents(report.currency) }}</td>
+                  <td class="amount">{{ s.share | pct }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th>Summe</th>
+                <td class="amount">{{ report.expense_cents | cents(report.currency) }}</td>
+                <td class="amount">100,0 %</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      {% endif %}
+
+      <h3>Zwölf Monate</h3>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr><th>Monat</th><th class="amount">Einnahmen</th><th class="amount">Ausgaben</th><th class="amount">Saldo</th></tr>
+          </thead>
+          <tbody>
+            {% for m in report.months %}
+              <tr>
+                <td>{{ m.label }} {{ m.key[:4] }}</td>
+                <td class="amount">{{ m.income_cents | cents(report.currency) }}</td>
+                <td class="amount">{{ m.expense_cents | cents(report.currency) }}</td>
+                {% set saldo = m.income_cents - m.expense_cents %}
+                <td class="amount {{ 'pos' if saldo >= 0 else 'neg' }}">
+                  {{ saldo | cents(report.currency) }}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  {% else %}
+    <p class="empty">
+      Für {{ p.label }} gibt es nichts zu zeigen —
+      <a href="/neu">jetzt etwas erfassen</a>.
+    </p>
+  {% endif %}
+
+  {# Drilldown, serverseitig gerendert und pro Segment in ein <template> gelegt.
+     Dasselbe Muster wie die Buchungsliste: kein zweiter Lesepfad, kein Token,
+     und die Formatierung von Geld bleibt im Template. #}
+  {% for s in report.categories %}
+    <template id="detail-{{ s.key }}">
+      <h2>{{ s.label }}</h2>
+      <p class="sub">
+        {{ p.label }} · {{ s.cents | cents(report.currency) }} · {{ s.share | pct }} der Ausgaben
+      </p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr><th>Warengruppe</th><th class="amount">Betrag</th></tr>
+          </thead>
+          <tbody>
+            {% for g in s.groups %}
+              <tr>
+                <td>{{ g.label }}</td>
+                {# Negativ heißt hier: diese Warengruppe hat unterm Strich Geld
+                   zurückgebracht — Pfand, Coupon, Rabatt. #}
+                <td class="amount {{ 'pos' if g.cents < 0 }}">
+                  {{ g.cents | cents(report.currency) }}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th>Summe</th>
+              <td class="amount">{{ s.cents | cents(report.currency) }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <p class="hint">
+        „{{ LABEL_NO_ITEMS }}" sind Buchungen ohne Positionen, „{{ LABEL_NO_GROUP }}"
+        sind Positionen, die im Wörterbuch noch nichts sind.
+      </p>
+    </template>
+  {% endfor %}
+
+  {% if report.categories %}
+    <dialog id="detail" aria-label="Warengruppen der Kategorie">
+      <div id="detail-body"></div>
+      <form method="dialog" class="close"><button>Schließen</button></form>
+    </dialog>
+  {% endif %}
+
+  <footer>
+    Monatsgrenzen in {{ report_tz }} · Beträge in Cent gespeichert ·
+    „Saldo gesamt" ist die Summe aller erfassten Buchungen, kein Kontostand
+  </footer>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  "use strict";
+
+  const ring = document.getElementById("ring");
+  const dialog = document.getElementById("detail");
+  if (!ring || !dialog) return;
+  const body = document.getElementById("detail-body");
+
+  /* Hervorheben statt Tooltip-Ersatz: die Werte stehen ohnehin in der Legende
+     und in der Tabelle. Hier wird nur die Zuordnung Segment ↔ Zeile gezeigt.
+     Tastaturfokus zeigt dasselbe wie die Maus. */
+  const parts = [...ring.querySelectorAll("[data-slice]")];
+
+  function highlight(key) {
+    ring.classList.toggle("focused", Boolean(key));
+    for (const el of parts) el.classList.toggle("on", el.dataset.slice === key);
+  }
+
+  for (const el of parts) {
+    const key = el.dataset.slice;
+    for (const event of ["mouseenter", "focus"]) {
+      el.addEventListener(event, () => highlight(key));
+    }
+    for (const event of ["mouseleave", "blur"]) {
+      el.addEventListener(event, () => highlight(null));
+    }
+  }
+
+  for (const button of ring.querySelectorAll("button[data-detail]")) {
+    button.addEventListener("click", () => {
+      const template = document.getElementById(button.dataset.detail);
+      if (!template) return;
+      body.replaceChildren(template.content.cloneNode(true));
+      dialog.showModal();
+    });
+  }
+
+  dialog.addEventListener("click", (ev) => {
+    if (ev.target === dialog) dialog.close();
+  });
+})();
+</script>
+{% endblock %}

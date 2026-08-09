@@ -59,3 +59,14 @@ def format_qty(qty: Decimal | None, empty: str = "—") -> str:
     if qty is None:
         return empty
     return format(qty.normalize(), "f").replace(".", ",")
+
+
+def format_percent(share: Decimal) -> str:
+    """Prozentanteil fürs Template — deutsche Schreibweise, eine Nachkommastelle.
+
+    Gerundet wird hier bewusst **nicht**: die Anteile kommen fertig aus
+    ``app/services/reporting.py``, wo der letzte die Rundungsdifferenz trägt,
+    damit sich eine Spalte auf exakt 100,0 % summiert. Ein zweites Runden an
+    dieser Stelle könnte genau das wieder kaputt machen.
+    """
+    return f"{share:.1f}".replace(".", ",") + " %"

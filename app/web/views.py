@@ -17,11 +17,12 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
 
 from app.api.deps import SessionDep
-from app.money import format_cents, format_qty
+from app.money import format_cents, format_percent, format_qty
 from app.services import aliases as alias_service
 from app.services import categories as category_service
 from app.services import expenses as expense_service
 from app.services import receipts as receipt_service
+from app.services import reporting as reporting_service
 
 log = logging.getLogger(__name__)
 
@@ -29,10 +30,15 @@ TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 templates.env.filters["cents"] = format_cents
 templates.env.filters["qty"] = format_qty
+templates.env.filters["pct"] = format_percent
 
 router = APIRouter(tags=["public"])
 
 INDEX_LIMIT = 50
+
+# Die URL spricht deutsch wie /neu und /pruefen, der Code englisch wie überall
+# sonst. Übersetzt wird an genau dieser Stelle und nirgends sonst.
+PERIOD_KINDS = {"jahr": reporting_service.KIND_YEAR, "monat": reporting_service.KIND_MONTH}
 
 
 @router.get("/health", summary="Liveness inklusive DB-Ping")
@@ -64,6 +70,45 @@ async def index(request: Request, session: SessionDep) -> HTMLResponse:
         request=request,
         name="index.html",
         context={"transactions": transactions, "page": "index"},
+    )
+
+
+@router.get(
+    "/auswertung",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    summary="Einnahmen und Ausgaben nach Monat und Jahr",
+)
+async def auswertung(
+    request: Request,
+    session: SessionDep,
+    zeitraum: str = "monat",
+    p: str | None = None,
+) -> HTMLResponse:
+    """Reine Anzeige, offen wie ``/`` — sie zeigt nichts, was die Buchungsliste
+    nicht ohnehin zeigt, nur zusammengezählt.
+
+    Unbrauchbare Parameter fallen still auf den laufenden Monat zurück; ein 422
+    für ein vertipptes ``?p=`` hälfe niemandem. Gerechnet wird in
+    ``app/services/reporting.py`` — hier steht keine Businesslogik.
+    """
+    kind = PERIOD_KINDS.get(zeitraum.lower(), reporting_service.KIND_MONTH)
+    report = await reporting_service.build_report(session, kind=kind, key=p)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="auswertung.html",
+        context={
+            "report": report,
+            # Zurück in die URL-Sprache, damit die Blätter-Links den gewählten
+            # Zeitraum behalten.
+            "zeitraum": "jahr" if report.period.kind == reporting_service.KIND_YEAR else "monat",
+            "ring_circumference": round(reporting_service.RING_CIRCUMFERENCE, 2),
+            "report_tz": reporting_service.REPORT_TZ_NAME,
+            "LABEL_NO_ITEMS": reporting_service.LABEL_NO_ITEMS,
+            "LABEL_NO_GROUP": reporting_service.LABEL_NO_GROUP,
+            "page": "auswertung",
+        },
     )
 
 
