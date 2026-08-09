@@ -6,20 +6,6 @@
   <h1>Erfassen</h1>
   <p class="sub">Buchung anlegen oder Belegbild hochladen.</p>
 
-  <fieldset id="token-box" hidden>
-    <legend>API-Token</legend>
-    <label>
-      Token aus <code>API_TOKEN</code>
-      <input type="password" id="token" autocomplete="off" inputmode="latin"
-             placeholder="500020d6…">
-    </label>
-    <button type="button" id="token-save">Token merken</button>
-    <p class="hint">
-      Bleibt im <code>localStorage</code> dieses Browsers und wird nur an diese
-      App geschickt.
-    </p>
-  </fieldset>
-
   <form id="expense-form" autocomplete="off">
     <fieldset>
       <legend>Buchung</legend>
@@ -106,34 +92,12 @@
 (() => {
   "use strict";
 
-  const TOKEN_KEY = "finance_token";
   const $ = (id) => document.getElementById(id);
 
-  /* ---------- Token ---------------------------------------------------- */
-
-  let token = localStorage.getItem(TOKEN_KEY) || "";
-
-  function requireToken() {
-    if (token) return true;
-    $("token-box").hidden = false;
-    $("token").focus();
-    return false;
-  }
-
-  if (!token) $("token-box").hidden = false;
-
-  $("token-save").addEventListener("click", () => {
-    token = $("token").value.trim();
-    if (!token) return;
-    localStorage.setItem(TOKEN_KEY, token);
-    $("token-box").hidden = true;
-  });
-
-  function forgetToken() {
-    localStorage.removeItem(TOKEN_KEY);
-    token = "";
-    $("token-box").hidden = false;
-  }
+  /* Kein Token mehr im Browser: der Ausweis ist das Sitzungscookie, das der
+     Server beim Anmelden gesetzt hat. Diese Seite hat historisch eine eigene
+     Kopie der Helfer aus base.html — sie bleibt, aber der Auth-Teil ist
+     ersatzlos weg statt doppelt. */
 
   /* ---------- Hilfen --------------------------------------------------- */
 
@@ -182,8 +146,9 @@
 
   async function describeError(res) {
     if (res.status === 401) {
-      forgetToken();
-      return "Token abgelehnt (401). Bitte neu eingeben.";
+      const back = encodeURIComponent(location.pathname);
+      location.href = `/login?next=${back}`;
+      return "Sitzung abgelaufen — weiter zur Anmeldung.";
     }
     let detail = "";
     try {
@@ -232,7 +197,6 @@
   $("expense-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const msg = $("expense-msg");
-    if (!requireToken()) return show(msg, "Erst den Token hinterlegen.", false);
 
     let amountCents;
     try {
@@ -261,8 +225,8 @@
     try {
       const res = await fetch("/api/expenses", {
         method: "POST",
+        credentials: "same-origin",
         headers: {
-          "Authorization": `Bearer ${token}`,
           "Content-Type": "application/json",
           "Idempotency-Key": idempotencyKey,
         },
@@ -294,8 +258,6 @@
   $("receipt-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const msg = $("receipt-msg");
-    if (!requireToken()) return show(msg, "Erst den Token hinterlegen.", false);
-
     const files = $("files").files;
     if (!files.length) return show(msg, "Keine Datei gewählt.", false);
 
@@ -309,7 +271,7 @@
       // Kein Content-Type setzen — den Multipart-Boundary macht der Browser.
       const res = await fetch("/api/receipts", {
         method: "POST",
-        headers: { "Authorization": `Bearer ${token}` },
+        credentials: "same-origin",
         body: fd,
       });
 

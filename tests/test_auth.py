@@ -1,4 +1,8 @@
-"""Auth: /api ist zu, / und /health sind offen."""
+"""Auth: /api braucht Token oder Sitzung, HTML-Seiten brauchen eine Sitzung.
+
+Offen bleiben nur ``/health`` und ``/login`` — alles andere leitet ohne
+Anmeldung auf die Anmeldeseite um bzw. antwortet mit 401.
+"""
 
 from __future__ import annotations
 
@@ -52,23 +56,99 @@ async def test_health_ist_offen(client: AsyncClient) -> None:
     assert response.json() == {"status": "ok", "database": "ok"}
 
 
-async def test_startseite_ist_offen(client: AsyncClient) -> None:
-    response = await client.get("/")
+async def test_anmeldeseite_ist_offen(client: AsyncClient) -> None:
+    response = await client.get("/login")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
 
 
-async def test_erfassungsseite_ist_offen(client: AsyncClient) -> None:
-    response = await client.get("/neu")
-    assert response.status_code == 200
-    assert "text/html" in response.headers["content-type"]
+WEB_ROUTES = ["/", "/buchungen", "/neu", "/pruefen", "/geteilt", "/einstellungen"]
 
 
-async def test_erfassungsseite_enthaelt_keinen_token(client: AsyncClient) -> None:
-    """Das Formular ist offen, der Token darf trotzdem nicht mitgeliefert werden.
+@pytest.mark.parametrize("path", WEB_ROUTES)
+async def test_html_seiten_leiten_ohne_sitzung_um(client: AsyncClient, path: str) -> None:
+    """Keine 401 im Browser, sondern eine Umleitung auf die Anmeldung.
 
-    Die Seite ist ein Client der API — den Token bringt der Browser mit, der
-    Server backt ihn nirgends ins HTML.
+    Eine 401 wäre für einen Menschen eine leere weiße Seite.
     """
-    response = await client.get("/neu")
+    response = await client.get(path, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/login?next=")
+
+
+async def test_umleitung_merkt_sich_das_ziel(client: AsyncClient) -> None:
+    response = await client.get("/buchungen", follow_redirects=False)
+    assert response.headers["location"] == "/login?next=%2Fbuchungen"
+
+
+async def test_startseite_mit_sitzung(web_client: AsyncClient) -> None:
+    """Die Startseite ist die Auswertung, nicht mehr die Buchungsliste."""
+    response = await web_client.get("/")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "Auswertung" in response.text
+
+
+async def test_buchungsliste_mit_sitzung(web_client: AsyncClient) -> None:
+    response = await web_client.get("/buchungen")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+
+
+async def test_erfassungsseite_mit_sitzung(web_client: AsyncClient) -> None:
+    response = await web_client.get("/neu")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+
+
+@pytest.mark.parametrize("path", WEB_ROUTES)
+async def test_keine_seite_enthaelt_den_token(web_client: AsyncClient, path: str) -> None:
+    """Der Server backt den API-Token nirgends ins HTML.
+
+    Auch nicht auf der Einstellungsseite, die ihn anzeigt: dort wird er per
+    fetch von /api/me geholt, sobald jemand danach fragt. Sonst stünde er im
+    Seitenquelltext jeder Sitzung, die die Seite je geöffnet hat.
+    """
+    response = await web_client.get(path)
+    assert response.status_code == 200
     assert API_TOKEN not in response.text
+
+
+async def test_offene_umleitung_wird_abgewiesen(client: AsyncClient) -> None:
+    """``?next=`` darf nur seiteninterne Ziele annehmen.
+
+    Sonst wäre die Anmeldeseite eine Phishing-Brücke: der Link zeigt auf den
+    eigenen Host und landet woanders.
+    """
+    for evil in ("https://example.invalid/", "//example.invalid/", "javascript:alert(1)"):
+        response = await client.get(f"/login?next={evil}")
+        assert response.status_code == 200
+        assert "example.invalid" not in response.text
+
+
+@pytest.mark.parametrize("path", WEB_ROUTES)
+async def test_app_helfer_stehen_vor_ihrer_benutzung(
+    web_client: AsyncClient, path: str
+) -> None:
+    """``window.App`` muss definiert sein, bevor irgendein Skript es anfasst.
+
+    Eingebundene Teilstücke wie ``_teilen_dialog.html`` bringen ihr eigenes
+    ``<script>`` mit und landen damit im content-Block — also **oberhalb** des
+    Seitenendes. Stand die Definition dort unten, war ``window.App`` in solchen
+    Skripten ``undefined``, und der erste Aufruf warf beim Klick. Genau so hat
+    der Teilen-Knopf eine Weile nichts getan, ohne dass beim Rendern etwas
+    aufgefallen wäre.
+
+    Deshalb die Prüfung auf der **gerenderten** Seite und nicht im Template:
+    entscheidend ist die Reihenfolge im ausgelieferten Dokument.
+    """
+    html = (await web_client.get(path)).text
+    if "window.App" not in html:
+        return
+
+    definition = html.find("window.App = ")
+    assert definition != -1, "window.App wird benutzt, aber nirgends definiert"
+    # Die erste Erwähnung überhaupt muss die Definition sein.
+    assert html.find("window.App") == definition, (
+        f"{path}: window.App wird vor der Definition angefasst"
+    )

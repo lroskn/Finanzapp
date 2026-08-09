@@ -19,7 +19,7 @@ from app.models.attachment import (
     Attachment,
 )
 from app.services.retention import DELETABLE_OCR_STATUSES, cleanup_receipt_files
-from tests.conftest import AUTH
+from tests.conftest import AUTH, owner_id
 
 # Ein minimales, aber echtes PNG (1×1 px) — kein Textblob, damit der
 # Content-Type nicht gelogen ist.
@@ -52,16 +52,22 @@ async def test_upload_gibt_202_und_pending(client: AsyncClient) -> None:
     assert attachment["id"]
 
 
-async def test_datei_landet_unter_jahr_monat_hash(
-    client: AsyncClient, data_dir: Path
+async def test_datei_landet_unter_benutzer_jahr_monat_hash(
+    client: AsyncClient, data_dir: Path, session
 ) -> None:
+    """Der Benutzer steht mit im Pfad.
+
+    Ohne ihn schrieben zwei Personen, die denselben Bon fotografieren, in
+    dieselbe Datei — und die Retention der einen löschte das Bild der anderen.
+    """
     response = await client.post(
         "/api/receipts", files={"file": ("bon.png", PNG, "image/png")}, headers=AUTH
     )
     path = Path(response.json()["attachments"][0]["file_path"])
 
     now = utcnow()
-    assert path.parent == data_dir / "receipts" / f"{now:%Y}" / f"{now:%m}"
+    user_id = await owner_id(session)
+    assert path.parent == data_dir / "receipts" / str(user_id) / f"{now:%Y}" / f"{now:%m}"
     assert path.name == f"{hashlib.sha256(PNG).hexdigest()}.png"
     assert path.read_bytes() == PNG
 
@@ -135,11 +141,13 @@ async def _seed(session: AsyncSession, data_dir: Path, status: str, age_minutes:
     marker = f"{status}-{age_minutes}".encode()
     sha = hashlib.sha256(marker).hexdigest()
 
-    path = data_dir / "receipts" / "2026" / "01" / f"{sha}.png"
+    user_id = await owner_id(session)
+    path = data_dir / "receipts" / str(user_id) / "2026" / "01" / f"{sha}.png"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(marker)
 
     attachment = Attachment(
+        user_id=user_id,
         file_path=str(path),
         sha256=sha,
         mime_type="image/png",
@@ -168,7 +176,7 @@ async def test_retention_behaelt_die_neuesten(
     # 5 Stück, alle 'done', unterschiedlich alt.
     seeded = [await _seed(session, data_dir, OCR_DONE, age) for age in (50, 40, 30, 20, 10)]
 
-    cleared = await cleanup_receipt_files(session, keep_count=3)
+    cleared = await cleanup_receipt_files(session, await owner_id(session), keep_count=3)
 
     assert len(cleared) == 2
     for attachment in seeded:
@@ -196,7 +204,7 @@ async def test_retention_ruehrt_pending_und_needs_review_nicht_an(
     alt_done = await _seed(session, data_dir, OCR_DONE, 80)
     neu = await _seed(session, data_dir, OCR_DONE, 10)
 
-    cleared = await cleanup_receipt_files(session, keep_count=1)
+    cleared = await cleanup_receipt_files(session, await owner_id(session), keep_count=1)
 
     # Nur das alte 'done' fliegt, obwohl die geschützten deutlich älter sind.
     assert cleared == [alt_done.id]
@@ -211,8 +219,8 @@ async def test_retention_ist_idempotent(session: AsyncSession, data_dir: Path) -
     for age in (30, 20, 10):
         await _seed(session, data_dir, OCR_DONE, age)
 
-    first = await cleanup_receipt_files(session, keep_count=1)
-    second = await cleanup_receipt_files(session, keep_count=1)
+    first = await cleanup_receipt_files(session, await owner_id(session), keep_count=1)
+    second = await cleanup_receipt_files(session, await owner_id(session), keep_count=1)
 
     assert len(first) == 2
     # Beim zweiten Lauf gibt es nichts mehr zu tun: file_path ist bereits NULL.
@@ -227,7 +235,7 @@ async def test_retention_ueberlebt_fehlende_datei(
     await _seed(session, data_dir, OCR_DONE, 10)
     Path(alt.file_path).unlink()
 
-    cleared = await cleanup_receipt_files(session, keep_count=1)
+    cleared = await cleanup_receipt_files(session, await owner_id(session), keep_count=1)
 
     assert cleared == [alt.id]
     await session.refresh(alt)

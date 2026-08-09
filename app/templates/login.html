@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}Anmelden{% endblock %}
+
+{% block content %}
+  {# Kein <nav> auf dieser Seite: die Ziele dahinter sind ohne Anmeldung
+     ohnehin nicht erreichbar, und Links, die alle auf dieselbe Seite
+     zurückwerfen, sind nur Lärm. base.html rendert die Navigation nur, wenn
+     `user` gesetzt ist — hier ist es das nicht. #}
+  <h1>Anmelden</h1>
+  <p class="sub">Finanzen · nur im Tailnet erreichbar</p>
+
+  <form id="login-form" autocomplete="on">
+    <fieldset>
+      <legend>Konto</legend>
+      <label>
+        Anmeldename
+        {# autofocus nur hier: das ist das erste und einzige Feld, in das
+           jemand auf dieser Seite tippen will. #}
+        <input id="handle" name="username" autocomplete="username"
+               autocapitalize="none" autocorrect="off" spellcheck="false"
+               required autofocus>
+      </label>
+      <label>
+        Passwort
+        <input id="password" name="password" type="password"
+               autocomplete="current-password" required>
+      </label>
+      <button type="submit" id="submit">Anmelden</button>
+    </fieldset>
+  </form>
+
+  <div id="msg" hidden></div>
+
+  <p class="hint">
+    Kein Konto? Konten legt der Betreiber auf der Kommandozeile an:
+    <code>docker compose exec api python -m app.users add &lt;name&gt;</code>
+  </p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  "use strict";
+  const A = window.App;
+  const $ = (id) => document.getElementById(id);
+
+  /* Vom Server geprüft und auf seiteninterne Ziele beschränkt (_safe_next in
+     app/web/views.py) — hier steht deshalb nur noch der fertige Pfad. */
+  const NEXT = {{ next | tojson }};
+
+  $("login-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("submit");
+    button.disabled = true;
+
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          handle: $("handle").value,
+          password: $("password").value,
+        }),
+      });
+
+      if (!res.ok) {
+        /* Nicht A.api() benutzen: das würde bei 401 auf /login umleiten —
+           also genau auf die Seite, auf der man schon steht. */
+        const detail = res.status === 401
+          ? "Anmeldename oder Passwort falsch."
+          : await A.describeError(res);
+        A.show($("msg"), detail, false);
+        $("password").value = "";
+        $("password").focus();
+        return;
+      }
+
+      location.href = NEXT;
+    } catch (err) {
+      A.show($("msg"), `Netzwerkfehler: ${err.message}`, false);
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();
+</script>
+{% endblock %}

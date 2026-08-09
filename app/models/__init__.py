@@ -8,6 +8,17 @@ from app.db.base import Base
 from app.models.attachment import Attachment
 from app.models.line_item import LineItem
 from app.models.product_alias import ProductAlias
+from app.models.share import ExpenseShare
 from app.models.transaction import Transaction
+from app.models.user import User, UserSession
 
-__all__ = ["Base", "Attachment", "LineItem", "ProductAlias", "Transaction"]
+__all__ = [
+    "Base",
+    "Attachment",
+    "ExpenseShare",
+    "LineItem",
+    "ProductAlias",
+    "Transaction",
+    "User",
+    "UserSession",
+]

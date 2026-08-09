@@ -219,47 +219,52 @@ class TestReceiptImage:
 
 
 class TestPruefenSeiten:
-    async def test_warteschlange_zeigt_ungebuchte(self, client) -> None:
-        attachment = await _upload(client)
+    async def test_warteschlange_zeigt_ungebuchte(self, web_client) -> None:
+        attachment = await _upload(web_client)
 
-        res = await client.get("/pruefen")
+        res = await web_client.get("/pruefen")
 
         assert res.status_code == 200
         assert attachment["sha256"][:12] in res.text
 
-    async def test_gebuchter_beleg_verlaesst_die_warteschlange(self, client) -> None:
-        attachment = await _upload(client)
-        await client.post(
+    async def test_gebuchter_beleg_verlaesst_die_warteschlange(self, web_client) -> None:
+        attachment = await _upload(web_client)
+        await web_client.post(
             f"/api/receipts/{attachment['id']}/booking", json=_payload(), headers=AUTH
         )
 
-        res = await client.get("/pruefen")
+        res = await web_client.get("/pruefen")
 
         assert attachment["sha256"][:12] not in res.text
 
-    async def test_detailseite_ohne_token_erreichbar(self, client) -> None:
-        """Die Seite ist offen wie /neu — sie kann nur nichts ohne Token."""
-        attachment = await _upload(client)
+    async def test_detailseite_braucht_eine_sitzung(self, web_client) -> None:
+        """Mit Sitzung erreichbar — und der Token bleibt trotzdem draußen."""
+        attachment = await _upload(web_client)
 
-        res = await client.get(f"/pruefen/{attachment['id']}")
+        res = await web_client.get(f"/pruefen/{attachment['id']}")
 
         assert res.status_code == 200
         assert attachment["id"] in res.text
         # Der Server backt den Token nirgends ins HTML.
         assert AUTH["Authorization"].removeprefix("Bearer ") not in res.text
 
-    async def test_detailseite_zeigt_bestehende_buchung(self, client) -> None:
-        attachment = await _upload(client)
-        await client.post(
+        # Ohne Cookie dieselbe Seite: Umleitung auf die Anmeldung.
+        web_client.cookies.clear()
+        ohne = await web_client.get(f"/pruefen/{attachment['id']}", follow_redirects=False)
+        assert ohne.status_code == 303
+
+    async def test_detailseite_zeigt_bestehende_buchung(self, web_client) -> None:
+        attachment = await _upload(web_client)
+        await web_client.post(
             f"/api/receipts/{attachment['id']}/booking", json=_payload(), headers=AUTH
         )
 
-        res = await client.get(f"/pruefen/{attachment['id']}")
+        res = await web_client.get(f"/pruefen/{attachment['id']}")
 
         assert "bereits gebucht" in res.text
 
-    async def test_unbekannter_beleg_ist_404(self, client) -> None:
-        res = await client.get("/pruefen/00000000-0000-0000-0000-000000000000")
+    async def test_unbekannter_beleg_ist_404(self, web_client) -> None:
+        res = await web_client.get("/pruefen/00000000-0000-0000-0000-000000000000")
         assert res.status_code == 404
 
 

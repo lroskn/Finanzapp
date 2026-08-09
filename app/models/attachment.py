@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -14,6 +14,7 @@ from app.db.uuid7 import uuid7
 
 if TYPE_CHECKING:
     from app.models.transaction import Transaction
+    from app.models.user import User
 
 OCR_PENDING = "pending"
 OCR_DONE = "done"
@@ -30,9 +31,21 @@ class Attachment(Base):
         # mitdeklariert sein — sonst hält --autogenerate ihn für überflüssig
         # und schreibt ein op.drop_index() in die nächste Migration.
         Index("ix_attachments_ocr_status_created_at", "ocr_status", "created_at"),
+        # Der Hash dedupliziert innerhalb eines Benutzers, nicht über alle.
+        # Zwei Personen dürfen denselben Bon hochladen — global unique hieße,
+        # die zweite bekäme den Beleg der ersten zu sehen.
+        UniqueConstraint("user_id", "sha256", name="uq_attachments_user_id_sha256"),
+        # Die Retention läuft je Benutzer über dieses Fenster.
+        Index("ix_attachments_user_id_created_at", "user_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid7)
+
+    # Wer hochgeladen hat. Ein Beleg ist privat: er zeigt Uhrzeit, Filiale und
+    # die letzten Kartenziffern.
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
 
     # Nullable: ein Beleg kann hochgeladen werden, bevor die Buchung existiert.
     # Die Zuordnung passiert später (per OCR oder manuell).
@@ -51,7 +64,7 @@ class Attachment(Base):
         DateTime(timezone=True), nullable=True
     )
 
-    sha256: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    sha256: Mapped[str] = mapped_column(Text, nullable=False)
     mime_type: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     ocr_raw: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
@@ -66,6 +79,7 @@ class Attachment(Base):
     )
 
     transaction: Mapped["Transaction | None"] = relationship(back_populates="attachments")
+    owner: Mapped["User"] = relationship(lazy="selectin")
 
     @property
     def file_present(self) -> bool:

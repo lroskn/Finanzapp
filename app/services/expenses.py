@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime
 
 from sqlalchemy import func, select
@@ -35,10 +36,17 @@ def build_line_item(item: LineItemIn, position: int) -> LineItem:
 
 
 async def find_by_external_id(
-    session: AsyncSession, source: str, external_id: str
+    session: AsyncSession, user_id: uuid.UUID, source: str, external_id: str
 ) -> Transaction | None:
+    """Der Idempotenz-Treffer — immer **innerhalb** eines Benutzers.
+
+    Ohne ``user_id`` bekäme die zweite Person im Haushalt die Buchung der
+    ersten zurück, sobald beide denselben Bon fotografieren: der sha256 ist
+    derselbe, und die Antwort wäre eine fremde Buchung.
+    """
     result = await session.execute(
         select(Transaction).where(
+            Transaction.user_id == user_id,
             Transaction.source == source,
             Transaction.external_id == external_id,
         )
@@ -49,6 +57,7 @@ async def find_by_external_id(
 async def create_expense(
     session: AsyncSession,
     payload: ExpenseCreate,
+    user_id: uuid.UUID,
     idempotency_key: str | None = None,
 ) -> tuple[Transaction, bool]:
     """Legt eine Buchung an.
@@ -57,7 +66,7 @@ async def create_expense(
     diesem Idempotency-Key gab es die Buchung schon, es wurde nichts angelegt.
     """
     if idempotency_key:
-        existing = await find_by_external_id(session, SOURCE_MANUAL, idempotency_key)
+        existing = await find_by_external_id(session, user_id, SOURCE_MANUAL, idempotency_key)
         if existing is not None:
             log.info(
                 "Idempotency-Key %s bereits bekannt, gebe %s zurück",
@@ -67,6 +76,7 @@ async def create_expense(
             return existing, False
 
     transaction = Transaction(
+        user_id=user_id,
         booked_at=payload.booked_at or utcnow(),
         merchant=payload.merchant,
         amount_cents=payload.amount_cents,
@@ -89,7 +99,7 @@ async def create_expense(
         await session.rollback()
         if not idempotency_key:
             raise
-        existing = await find_by_external_id(session, SOURCE_MANUAL, idempotency_key)
+        existing = await find_by_external_id(session, user_id, SOURCE_MANUAL, idempotency_key)
         if existing is None:
             raise
         log.info("Wettlauf um Idempotency-Key %s, gebe %s zurück", idempotency_key, existing.id)
@@ -101,6 +111,7 @@ async def create_expense(
 
 async def list_expenses(
     session: AsyncSession,
+    user_id: uuid.UUID,
     *,
     status: str | None = None,
     source: str | None = None,
@@ -109,8 +120,13 @@ async def list_expenses(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[Transaction], int]:
-    """Gefilterte, paginierte Liste. Zweiter Rückgabewert ist die Gesamtzahl."""
-    filters = []
+    """Gefilterte, paginierte Liste. Zweiter Rückgabewert ist die Gesamtzahl.
+
+    ``user_id`` ist Pflicht und steht bewusst vor den Schlüsselwortargumenten:
+    ein vergessener Eigentümerfilter ist hier kein Schönheitsfehler, sondern
+    fremde Buchungen in der eigenen Liste.
+    """
+    filters = [Transaction.user_id == user_id]
     if status is not None:
         filters.append(Transaction.status == status)
     if source is not None:
@@ -136,6 +152,24 @@ async def list_expenses(
     return list(result.scalars().all()), int(total or 0)
 
 
-async def recent_expenses(session: AsyncSession, limit: int = 50) -> list[Transaction]:
-    items, _ = await list_expenses(session, limit=limit)
+async def recent_expenses(
+    session: AsyncSession, user_id: uuid.UUID, limit: int = 50
+) -> list[Transaction]:
+    items, _ = await list_expenses(session, user_id, limit=limit)
     return items
+
+
+async def find_owned(
+    session: AsyncSession, transaction_id: uuid.UUID, user_id: uuid.UUID
+) -> Transaction | None:
+    """Eine eigene Buchung, oder ``None``.
+
+    Der Eigentümerfilter steht in der Abfrage, nicht in einem ``if`` danach.
+    Ein nicht existierender und ein fremder Datensatz sind damit von außen
+    dasselbe — eine 404 verrät nicht, dass es die ID woanders gibt.
+    """
+    return await session.scalar(
+        select(Transaction).where(
+            Transaction.id == transaction_id, Transaction.user_id == user_id
+        )
+    )

@@ -4,12 +4,14 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
 
 from app.api.router import api_router
 from app.config import get_settings
 from app.db.session import dispose_engine
 from app.logging import configure_logging
+from app.web.views import LoginRedirect, login_redirect_response
 from app.web.views import router as web_router
 
 log = logging.getLogger(__name__)
@@ -41,6 +43,17 @@ def create_app() -> FastAPI:
     )
     app.include_router(api_router)
     app.include_router(web_router)
+
+    @app.exception_handler(LoginRedirect)
+    async def _login_redirect(request: Request, exc: LoginRedirect) -> RedirectResponse:
+        """Nicht angemeldet auf einer HTML-Seite → 303 auf /login.
+
+        Die Dependency kann selbst keinen Response liefern, deshalb der Umweg
+        über eine Exception. Für ``/api/*`` gilt das **nicht** — dort bleibt es
+        bei 401, weil ein Shortcut mit einer Weiterleitung nichts anfangen kann.
+        """
+        return login_redirect_response(exc)
+
     return app
 
 

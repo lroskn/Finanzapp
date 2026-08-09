@@ -57,25 +57,38 @@ def _extension_for(upload: UploadFile) -> str:
     return _EXTENSION_FALLBACK
 
 
-def storage_path(settings: Settings, sha256: str, extension: str) -> Path:
-    """<DATA_DIR>/receipts/YYYY/MM/<sha256>.<ext>
+def storage_path(settings: Settings, user_id: uuid.UUID, sha256: str, extension: str) -> Path:
+    """<DATA_DIR>/receipts/<user_id>/YYYY/MM/<sha256>.<ext>
 
     Der Hash ist der Dateiname: identischer Inhalt ergibt identischen Pfad,
     ein Doppelupload kann also nichts überschreiben, was nicht ohnehin
     byte-gleich wäre.
+
+    Der Benutzer steht **im Pfad**, nicht nur in der Tabelle. Ohne ihn
+    schrieben zwei Personen, die denselben Bon fotografieren, in dieselbe
+    Datei — und die Retention der einen löschte das Bild der anderen, während
+    deren DB-Zeile weiter darauf zeigt.
     """
     now = utcnow()
-    return settings.receipts_dir / f"{now:%Y}" / f"{now:%m}" / f"{sha256}{extension}"
+    return (
+        settings.receipts_dir / str(user_id) / f"{now:%Y}" / f"{now:%m}" / f"{sha256}{extension}"
+    )
 
 
-async def find_by_sha256(session: AsyncSession, sha256: str) -> Attachment | None:
-    return await session.scalar(select(Attachment).where(Attachment.sha256 == sha256))
+async def find_by_sha256(
+    session: AsyncSession, user_id: uuid.UUID, sha256: str
+) -> Attachment | None:
+    """Dedupliziert innerhalb eines Benutzers — siehe ``uq_attachments_user_id_sha256``."""
+    return await session.scalar(
+        select(Attachment).where(Attachment.user_id == user_id, Attachment.sha256 == sha256)
+    )
 
 
 async def store_upload(
     session: AsyncSession,
     upload: UploadFile,
     settings: Settings,
+    user_id: uuid.UUID,
 ) -> tuple[Attachment, bool]:
     """Legt einen Beleg ab.
 
@@ -85,16 +98,17 @@ async def store_upload(
     """
     sha256, content = await _hash_and_buffer(upload)
 
-    existing = await find_by_sha256(session, sha256)
+    existing = await find_by_sha256(session, user_id, sha256)
     if existing is not None:
         log.info("Beleg %s… ist bereits bekannt (%s)", sha256[:12], existing.id)
         return existing, True
 
-    path = storage_path(settings, sha256, _extension_for(upload))
+    path = storage_path(settings, user_id, sha256, _extension_for(upload))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
 
     attachment = Attachment(
+        user_id=user_id,
         file_path=str(path),
         sha256=sha256,
         mime_type=upload.content_type,
@@ -109,7 +123,7 @@ async def store_upload(
         # auf sha256 hat gewonnen; die Datei auf der Platte ist byte-gleich
         # und bleibt einfach liegen.
         await session.rollback()
-        duplicate = await find_by_sha256(session, sha256)
+        duplicate = await find_by_sha256(session, user_id, sha256)
         if duplicate is None:
             raise
         log.info("Wettlauf beim Upload von %s…, gebe %s zurück", sha256[:12], duplicate.id)
@@ -119,11 +133,25 @@ async def store_upload(
     return attachment, False
 
 
-async def find_by_id(session: AsyncSession, attachment_id: uuid.UUID) -> Attachment | None:
-    return await session.scalar(select(Attachment).where(Attachment.id == attachment_id))
+async def find_by_id(
+    session: AsyncSession, attachment_id: uuid.UUID, user_id: uuid.UUID
+) -> Attachment | None:
+    """Ein **eigener** Beleg, oder ``None``.
+
+    Der Eigentümer steht in der Abfrage. Ein Beleg zeigt Uhrzeit, Filiale und
+    die letzten Kartenziffern — das ist die Sorte Datensatz, bei der ein
+    vergessener Filter unmittelbar wehtut.
+    """
+    return await session.scalar(
+        select(Attachment).where(
+            Attachment.id == attachment_id, Attachment.user_id == user_id
+        )
+    )
 
 
-async def unbooked(session: AsyncSession, limit: int = 50) -> list[Attachment]:
+async def unbooked(
+    session: AsyncSession, user_id: uuid.UUID, limit: int = 50
+) -> list[Attachment]:
     """Belege, zu denen noch keine Buchung existiert — die Prüf-Warteschlange.
 
     Sortiert: was das OCR unsicher fand, zuerst; danach die neuesten. Sobald
@@ -132,7 +160,7 @@ async def unbooked(session: AsyncSession, limit: int = 50) -> list[Attachment]:
     """
     result = await session.scalars(
         select(Attachment)
-        .where(Attachment.transaction_id.is_(None))
+        .where(Attachment.user_id == user_id, Attachment.transaction_id.is_(None))
         .order_by(
             (Attachment.ocr_status == OCR_NEEDS_REVIEW).desc(),
             Attachment.created_at.desc(),

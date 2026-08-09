@@ -1,4 +1,4 @@
-"""Auswertung: Aggregate über Buchungen für ``/auswertung``.
+"""Auswertung: Aggregate über Buchungen für die Startseite ``/``.
 
 Diese Schicht rechnet, das Template zeigt an. Alle Summen kommen aus **einem**
 SQL-Aggregat pro Frage, nicht aus einer Schleife über geladene Buchungen — die
@@ -27,6 +27,7 @@ daneben statt still mitaddiert zu werden.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -276,19 +277,31 @@ def _previous_period(period: Period) -> Period:
 # --------------------------------------------------------------------------- #
 
 
-def _in_period(period: Period, currency: str) -> list:
+def _in_period(user_id: uuid.UUID, period: Period, currency: str) -> list:
+    """Der gemeinsame Filter aller Aggregate — Eigentümer zuerst.
+
+    Dass ``user_id`` hier steht und nicht in jedem einzelnen SELECT, ist der
+    ganze Punkt dieser Funktion: die Auswertung besteht aus acht Abfragen, und
+    eine davon ohne Eigentümerfilter zeigte fremde Zahlen, ohne dass es
+    irgendwo auffiele. Die zwei Aggregate, die *nicht* über eine Periode
+    laufen (``_primary_currency``, ``_cumulative``), tragen ihn deshalb
+    ausdrücklich selbst.
+    """
     return [
+        Transaction.user_id == user_id,
         Transaction.booked_at >= period.start,
         Transaction.booked_at < period.end,
         Transaction.currency == currency,
     ]
 
 
-def _expenses_only(period: Period, currency: str) -> list:
-    return [*_in_period(period, currency), Transaction.amount_cents < 0]
+def _expenses_only(user_id: uuid.UUID, period: Period, currency: str) -> list:
+    return [*_in_period(user_id, period, currency), Transaction.amount_cents < 0]
 
 
-async def _primary_currency(session: AsyncSession) -> tuple[str, tuple[tuple[str, int], ...]]:
+async def _primary_currency(
+    session: AsyncSession, user_id: uuid.UUID
+) -> tuple[str, tuple[tuple[str, int], ...]]:
     """Leitwährung und Saldo aller übrigen Währungen.
 
     Die Leitwährung ist die mit den meisten Buchungen, nicht die größte Summe:
@@ -300,7 +313,9 @@ async def _primary_currency(session: AsyncSession) -> tuple[str, tuple[tuple[str
                 Transaction.currency,
                 func.count().label("n"),
                 func.sum(Transaction.amount_cents),
-            ).group_by(Transaction.currency)
+            )
+            .where(Transaction.user_id == user_id)
+            .group_by(Transaction.currency)
         )
     ).all()
     if not rows:
@@ -312,7 +327,9 @@ async def _primary_currency(session: AsyncSession) -> tuple[str, tuple[tuple[str
     return primary, others
 
 
-async def _totals(session: AsyncSession, period: Period, currency: str) -> tuple[int, int, int]:
+async def _totals(
+    session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
+) -> tuple[int, int, int]:
     """Einnahmen, Ausgaben (positiv) und Anzahl Buchungen der Periode."""
     income = func.sum(
         func.greatest(Transaction.amount_cents, 0)
@@ -321,17 +338,19 @@ async def _totals(session: AsyncSession, period: Period, currency: str) -> tuple
 
     row = (
         await session.execute(
-            select(income, expense, func.count()).where(*_in_period(period, currency))
+            select(income, expense, func.count()).where(*_in_period(user_id, period, currency))
         )
     ).one()
     return int(row[0] or 0), int(row[1] or 0), int(row[2] or 0)
 
 
-async def _cumulative(session: AsyncSession, currency: str) -> tuple[int, datetime | None]:
+async def _cumulative(
+    session: AsyncSession, user_id: uuid.UUID, currency: str
+) -> tuple[int, datetime | None]:
     row = (
         await session.execute(
             select(func.sum(Transaction.amount_cents), func.min(Transaction.booked_at)).where(
-                Transaction.currency == currency
+                Transaction.user_id == user_id, Transaction.currency == currency
             )
         )
     ).one()
@@ -339,12 +358,12 @@ async def _cumulative(session: AsyncSession, currency: str) -> tuple[int, dateti
 
 
 async def _category_expenses(
-    session: AsyncSession, period: Period, currency: str
+    session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
 ) -> list[tuple[str | None, int]]:
     rows = (
         await session.execute(
             select(Transaction.category, func.sum(-Transaction.amount_cents))
-            .where(*_expenses_only(period, currency))
+            .where(*_expenses_only(user_id, period, currency))
             .group_by(Transaction.category)
         )
     ).all()
@@ -355,7 +374,7 @@ async def _category_expenses(
 
 
 async def _group_expenses(
-    session: AsyncSession, period: Period, currency: str
+    session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
 ) -> list[tuple[str | None, str | None, int]]:
     """Warengruppen je Buchungskategorie, aus den Positionen.
 
@@ -370,7 +389,7 @@ async def _group_expenses(
                 func.sum(-LineItem.total_cents),
             )
             .join(LineItem, LineItem.transaction_id == Transaction.id)
-            .where(*_expenses_only(period, currency))
+            .where(*_expenses_only(user_id, period, currency))
             .group_by(Transaction.category, LineItem.category)
         )
     ).all()
@@ -378,7 +397,7 @@ async def _group_expenses(
 
 
 async def _expenses_without_items(
-    session: AsyncSession, period: Period, currency: str
+    session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
 ) -> dict[str | None, int]:
     """Ausgaben aus Buchungen, an denen gar keine Positionen hängen.
 
@@ -391,14 +410,16 @@ async def _expenses_without_items(
     rows = (
         await session.execute(
             select(Transaction.category, func.sum(-Transaction.amount_cents))
-            .where(*_expenses_only(period, currency), ~has_items)
+            .where(*_expenses_only(user_id, period, currency), ~has_items)
             .group_by(Transaction.category)
         )
     ).all()
     return {c: int(v or 0) for c, v in rows}
 
 
-async def _month_bars(session: AsyncSession, period: Period, currency: str) -> tuple[MonthBar, ...]:
+async def _month_bars(
+    session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
+) -> tuple[MonthBar, ...]:
     """Zwölf Monate, endend mit dem letzten Monat der Periode.
 
     Im Monatsmodus ist das der gewählte Monat selbst — er soll im Verlauf
@@ -426,6 +447,7 @@ async def _month_bars(session: AsyncSession, period: Period, currency: str) -> t
                 func.sum(func.greatest(-Transaction.amount_cents, 0)),
             )
             .where(
+                Transaction.user_id == user_id,
                 Transaction.booked_at >= window_start,
                 Transaction.booked_at < window_end,
                 Transaction.currency == currency,
@@ -452,7 +474,9 @@ async def _month_bars(session: AsyncSession, period: Period, currency: str) -> t
     return tuple(bars)
 
 
-async def _top_merchants(session: AsyncSession, period: Period, currency: str) -> tuple[Rank, ...]:
+async def _top_merchants(
+    session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
+) -> tuple[Rank, ...]:
     rows = (
         await session.execute(
             select(
@@ -460,7 +484,7 @@ async def _top_merchants(session: AsyncSession, period: Period, currency: str) -
                 func.sum(-Transaction.amount_cents).label("cents"),
                 func.count(),
             )
-            .where(*_expenses_only(period, currency))
+            .where(*_expenses_only(user_id, period, currency))
             .group_by(Transaction.merchant)
             .order_by(func.sum(-Transaction.amount_cents).desc(), Transaction.merchant)
             .limit(TOP_LIST_LIMIT)
@@ -603,19 +627,22 @@ def _top_groups(groups: list[tuple[str | None, str | None, int]]) -> tuple[Rank,
 
 
 async def build_report(
-    session: AsyncSession, kind: str | None = None, key: str | None = None
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    kind: str | None = None,
+    key: str | None = None,
 ) -> Report:
-    """Alles, was ``/auswertung`` anzeigt — acht Aggregate, keine Schleife über Buchungen."""
+    """Alles, was die Startseite ``/`` anzeigt — acht Aggregate, keine Schleife über Buchungen."""
     period = resolve_period(kind, key)
-    currency, others = await _primary_currency(session)
+    currency, others = await _primary_currency(session, user_id)
 
-    income, expense, count = await _totals(session, period, currency)
-    cumulative, first_booked_at = await _cumulative(session, currency)
-    _, prev_expense, _ = await _totals(session, _previous_period(period), currency)
+    income, expense, count = await _totals(session, user_id, period, currency)
+    cumulative, first_booked_at = await _cumulative(session, user_id, currency)
+    _, prev_expense, _ = await _totals(session, user_id, _previous_period(period), currency)
 
-    categories = await _category_expenses(session, period, currency)
-    groups = await _group_expenses(session, period, currency)
-    without_items = await _expenses_without_items(session, period, currency)
+    categories = await _category_expenses(session, user_id, period, currency)
+    groups = await _group_expenses(session, user_id, period, currency)
+    without_items = await _expenses_without_items(session, user_id, period, currency)
 
     return Report(
         period=period,
@@ -629,8 +656,8 @@ async def build_report(
         first_booked_at=first_booked_at,
         prev_expense_cents=prev_expense,
         categories=_build_slices(categories, groups, without_items, expense),
-        months=await _month_bars(session, period, currency),
-        merchants=await _top_merchants(session, period, currency),
+        months=await _month_bars(session, user_id, period, currency),
+        merchants=await _top_merchants(session, user_id, period, currency),
         groups=_top_groups(groups),
     )
 

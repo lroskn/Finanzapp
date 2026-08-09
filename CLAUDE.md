@@ -11,6 +11,12 @@ Belegbilder entgegennimmt. Die OCR-Verarbeitung läuft als **eigener Container**
 Bildverarbeitung. Ist `OCR_URL` leer, greift `NoopOCR` und Uploads landen auf
 `skipped` — die Anwendung läuft dann vollständig ohne den Dienst weiter.
 
+**Mehrbenutzer, aber getrennt.** Jeder Benutzer sieht ausschließlich seine
+eigenen Buchungen und Belege; geteilt wird nur, was ausdrücklich geteilt wird
+(„Geteilte Kosten") und das Wörterbuch. Anmeldung über eine Sitzung im Browser,
+über einen persönlichen Bearer-Token für alles ohne Browser — Details unter
+„Auth".
+
 ## Maschine
 
 Die Anwendung läuft nur hier. Wer Größen abschätzt — Laufzeiten, RAM, Platte —
@@ -117,14 +123,35 @@ Bankanbindung, PayPal etc. andocken, ohne das Schema zu ändern.
 ## Datenmodell
 
 ```
-transactions ──1:n──> line_items
-     ^
-     └──0:n──── attachments   (transaction_id ist NULLABLE:
-                               ein Beleg kann vor der Buchung da sein)
+users ──1:n──> user_sessions
+  │
+  ├──1:n──> transactions ──1:n──> line_items
+  │              ^   │
+  │              │   └──0:n──── expense_shares ──> users (counterpart)
+  │              │
+  └──1:n──> attachments   (transaction_id ist NULLABLE:
+                           ein Beleg kann vor der Buchung da sein)
 
-product_aliases              (bewusst ohne Beziehung zu line_items —
-                              Nachschlagewerk, keine Buchungsdaten)
+product_aliases              (bewusst ohne Beziehung zu line_items **und**
+                              ohne user_id — geteiltes Nachschlagewerk)
 ```
+
+`transactions.user_id` und `attachments.user_id` sind **NOT NULL**. Das ist die
+Datentrennung, und sie hängt an der Query, nicht an der Oberfläche: jede
+Abfrage filtert darauf. Eine vergessene `WHERE user_id`-Klausel sieht in keiner
+Antwort falsch aus, solange man mit einem Konto testet — deshalb prüft
+`tests/test_trennung.py` jeden Pfad gegen **zwei** Benutzer.
+
+**Das Wörterbuch ist bewusst geteilt.** `product_aliases` hat keine `user_id`:
+es ist ein Nachschlagewerk und wird umso besser, je mehr Belege hineinlaufen.
+Was darin steht, ist ohnehin keine Buchungsinformation, sondern die Antwort auf
+„was ist `BADEJUNGE SCH.`".
+
+Die beiden Dedup-Klammern tragen den Benutzer mit:
+`UNIQUE (user_id, source, external_id)` und `UNIQUE (user_id, sha256)`. Zwei
+Personen im Haushalt fotografieren denselben Bon; global unique hieße, die
+zweite bekäme mit 200 die Buchung der ersten zurück — ein Datenleck, das wie
+Idempotenz aussieht.
 
 `attachments.file_path` wird durch die Retention auf `NULL` gesetzt, sobald das
 Bild von der Platte fliegt; `file_deleted_at` hält fest, wann. `ocr_raw`,
@@ -294,8 +321,15 @@ möglich — aber als bewusste Aktion, nicht als Nebenwirkung.
 
 ## Beleg-Retention
 
-Nur die `RECEIPT_KEEP_COUNT` (Default 10) neuesten Belegbilder bleiben auf der
-Platte. Der Cleanup läuft als BackgroundTask nach jedem Upload.
+Nur die `RECEIPT_KEEP_COUNT` (Default 10) neuesten Belegbilder **je Benutzer**
+bleiben auf der Platte. Der Cleanup läuft als BackgroundTask nach jedem Upload,
+und zwar nur über die Belege dessen, der hochgeladen hat — sonst räumte reger
+Betrieb des einen die Belege des anderen weg.
+
+Deshalb steht der Benutzer auch **im Ablagepfad**
+(`<DATA_DIR>/receipts/<user_id>/YYYY/MM/<sha256>.<ext>`). Ohne ihn zeigten zwei
+Zeilen auf dieselbe Datei, und die Retention der einen löschte das Bild der
+anderen.
 
 - Löschbar sind **ausschließlich** Attachments mit `ocr_status = 'done'`.
 - `pending` und `needs_review` werden **nie** gelöscht, egal wie alt.
@@ -638,24 +672,84 @@ werden muss.
 
 ## Auth
 
-Ein statischer Bearer-Token aus `API_TOKEN`, geprüft per Dependency auf allen
-`/api`-Routen. Vergleich mit `secrets.compare_digest` (timing-safe).
-`/`, `/health`, `/neu` und `/pruefen` sind offen. Kein OAuth, keine
-User-Tabelle — die App steht hinter Tailscale, das ist die eigentliche
-Zugriffskontrolle.
+**Zwei Ausweise für denselben Benutzer**, beide enden in `app/api/deps.py` bei
+einem `User`-Objekt:
 
-Die HTML-Seiten sind **Clients der eigenen API**, kein zweiter Schreibweg.
-`/neu` und `/pruefen` liefern nur Markup aus; angelegt wird per `fetch` gegen
-`/api/*`, den Token holt sich das JS aus dem `localStorage` des Browsers. Der
-Server backt ihn nirgends ins HTML. Wer hier ein serverseitiges Formular-POST
-auf eine offene Web-Route ergänzt, macht Schreibzugriffe für jeden auf,
-der die Seite erreicht — bei `BIND_ADDR=0.0.0.0` ist das das ganze LAN.
+| | **Session-Cookie** | **Bearer-Token** |
+| ---------- | ---------------------------- | ------------------------------ |
+| Für        | den Browser                  | iPhone-Shortcuts, `curl`, Skripte |
+| Woher      | `POST /api/auth/login`       | `users.api_token`, fest        |
+| Speicher   | `user_sessions`, nur sha256  | Klartext in der Zeile          |
+| Widerrufbar| ja, einzeln oder alle        | nur durch Erneuern             |
 
-**Auch das Belegbild liegt hinter dem Token** (`/api/receipts/{id}/image`).
-Ein Kassenbon zeigt Uhrzeit, Filiale und die letzten Kartenziffern; als offene
-Route hinge das am selben LAN. Deshalb holt die Prüfseite das Bild per `fetch`
-und hängt es als Blob-URL ins `<img>` — ein `src`-Attribut kann keinen
-`Authorization`-Header mitschicken.
+Offen sind nur `/health` und `/login`. Alles unter `/api` hängt an
+`current_user` (Router-Dependency, damit eine neue Route nicht versehentlich
+ungeschützt hinzukommt); Anmelden und Abmelden stehen an einem **eigenen**
+Router daneben statt als Ausnahmeliste in der Prüfung — eine Ausnahmeliste
+wächst mit der Zeit.
+
+Alle HTML-Seiten brauchen eine Sitzung. Sie antworten ohne sie **nicht** mit
+401, sondern mit 303 auf `/login?next=…`: eine 401 ist im Browser eine leere
+weiße Seite. `?next=` nimmt nur seiteninterne Ziele an (`_safe_next`) — sonst
+wäre die Anmeldeseite eine offene Weiterleitung.
+
+Drei Dinge, die nicht offensichtlich sind:
+
+- **Ein gesetzter, aber falscher Bearer-Token fällt nicht aufs Cookie zurück.**
+  Sonst liefe ein kaputter Shortcut weiter, solange man nebenbei im selben
+  Browser angemeldet ist, und fiele erst auf, wenn man es nicht ist.
+- **Passwörter über `hashlib.scrypt`** aus der Stdlib, Format
+  `scrypt$n$r$p$salt$hash`. Kein argon2/bcrypt — nicht aus Prinzip, sondern
+  weil auf diesem Host die Platte der Engpass ist. Der unbenutzbare Hash `!`
+  heißt „Konto existiert, Anmeldung noch nicht eingerichtet".
+- **Der API-Token liegt im Klartext in der DB**, weil er unter
+  `/einstellungen` einsehbar sein muss — ein Hash könnte das nicht leisten.
+  Gesucht wird trotzdem timing-safe: indiziert über `api_token_prefix` (die
+  ersten 8 Zeichen), verglichen mit `compare_digest` über den ganzen Wert.
+  Wer `TOKEN_PREFIX_LEN` ändert, sperrt alle bestehenden Token aus.
+
+Das Cookie ist `HttpOnly` und `SameSite=Lax`; **kein** `Secure`, weil Tailscale
+hier ohne TLS läuft und der Browser das Cookie über http sonst gar nicht erst
+speichert. `SameSite=Lax` ist zugleich der CSRF-Schutz: fremde Seiten können
+damit keine verändernde Anfrage auslösen.
+
+Die HTML-Seiten bleiben **Clients der eigenen API**, kein zweiter Schreibweg.
+Geändert hat sich nur der Ausweis: kein Token mehr im `localStorage`, das
+Cookie geht von selbst mit. Wer hier ein serverseitiges Formular-POST ergänzt,
+umgeht diese Naht. Der Server backt den Token nirgends ins HTML — auch nicht
+auf der Einstellungsseite, die ihn anzeigt: die holt ihn per `fetch` von
+`/api/me`, sobald jemand danach fragt (ein Test hängt daran).
+
+**Belege liegen zusätzlich hinter dem Eigentümer.** Ein fremder Beleg ist 404,
+nicht 403 — eine 403 bestätigte, dass es ihn gibt, und ein Bon zeigt Uhrzeit,
+Filiale und die letzten Kartenziffern. Dieselbe Regel bei fremden Buchungen.
+
+### Benutzer anlegen
+
+Nur auf der Kommandozeile (`app/users.py`):
+
+```bash
+docker compose exec api python -m app.users add lucas
+docker compose exec api python -m app.users list
+docker compose exec api python -m app.users passwd lucas
+docker compose exec api python -m app.users token lucas --rotate
+```
+
+Eine Registrierungsseite gibt es bewusst nicht: bei `BIND_ADDR=0.0.0.0` hängt
+die App am ganzen LAN, und ein offenes Anmeldeformular wäre dort ein offenes
+Anmeldeformular fürs LAN. Passwörter nimmt die CLI nie als Argument entgegen —
+alles in der Kommandozeile landet in der Shell-Historie und in `ps`.
+
+### Die kurze Benutzer-ID
+
+`users.public_id`, fünf Zeichen aus `23456789ABCDEFGHJKMNPQRSTUVWXYZ` — ohne
+`0/O` und ohne `1/I/L`, weil die ID vorgelesen und abgetippt wird. Sie ist
+**kein Geheimnis** und steht im Klartext auf der Einstellungsseite; sie ist die
+Adresse zum Teilen.
+
+Beim Eintippen werden nur Groß-/Kleinschreibung, Leer- und Bindestriche
+geglättet. Bewusst **keine** Faltung von Verwechslungen (`O`→`0`): das Alphabet
+enthält von jedem dieser Paare gar kein Zeichen, es gäbe also kein Ziel.
 
 ## Belege prüfen
 
@@ -704,10 +798,10 @@ Buchung.
 > Kleinigkeit, ist aber der Fehler, den man beim Bauen zuverlässig übersieht —
 > deshalb hängt ein Test daran.
 
-`/` zeigt die Kategorie als eigene Spalte. Zeilen **mit** Positionen sind
-anklickbar und öffnen ein `<dialog>` mit allen Positionen samt Warengruppe,
-Menge, Einzelpreis und Summe; Zeilen ohne Positionen bleiben stumm — ein Klick, der ein
-leeres Fenster öffnet, ärgert mehr als eine tote Zeile.
+`/buchungen` zeigt die Kategorie als eigene Spalte. Zeilen **mit** Positionen
+sind anklickbar und öffnen ein `<dialog>` mit allen Positionen samt Warengruppe,
+Menge, Einzelpreis und Summe; Zeilen ohne Positionen bleiben stumm — ein Klick,
+der ein leeres Fenster öffnet, ärgert mehr als eine tote Zeile.
 
 Der Inhalt des Fensters wird **serverseitig** gerendert und pro Buchung in ein
 `<template>` gelegt, das JS beim Klick klont. Kein zweiter Lesepfad, kein Token:
@@ -722,11 +816,93 @@ Die Fußzeile des Fensters zeigt `transactions.amount_cents`, nicht die Summe de
 Zeilen darüber. Beide sind beim Buchen gleich — dafür sorgt die Summenklammer —
 und der gespeicherte Betrag ist die Quelle, nicht eine nachgerechnete Zahl.
 
+## Geteilte Kosten
+
+Eine Buchung mit jemandem teilen, ohne dass sie ihm gehört. `/geteilt` zeigt
+die Salden und die offenen Posten, geteilt wird über den Knopf in der
+Buchungsliste.
+
+**Die Buchung bleibt beim Ersteller und zählt voll in seiner Auswertung.** Das
+Teilen legt *daneben* einen Schuldposten an (`expense_shares`). Der Grund ist
+derselbe wie bei `line_items.category`: eine erfasste Buchung ist ein
+abgeschlossener Datensatz, und was zwei Leute später miteinander ausmachen,
+darf die eigene Ausgabenhistorie nicht rückwirkend umschreiben. Wer wissen
+will, was ihn *netto* gekostet hat, liest den Saldo daneben — die beiden Zahlen
+beantworten verschiedene Fragen.
+
+### Der Betrag wird gespeichert, nicht die Regel
+
+`amount_cents` ist vorzeichenbehaftet **aus Sicht des Buchungsbesitzers**:
+positiv heißt „der andere schuldet mir", negativ „ich schulde dem anderen".
+Für den Gegenpart dreht `ExpenseShare.signed_for()` das Vorzeichen — an genau
+einer Stelle, weil eine Drehung zu viel eine Forderung still in eine Schuld
+verwandelt.
+
+Die drei Knöpfe sind nur Rechenvorschriften für den Moment des Teilens:
+
+| Knopf | `mode` | bei einer Ausgabe von 20,00 € |
+| ----------------- | --------- | -------------------- |
+| 50/50             | `even`    | +10,00 € |
+| Voll erstatten    | `full`    | +20,00 € |
+| Ich schulde       | `reverse` | −20,00 € |
+
+`mode` wird nur für die Anzeige mitgeschrieben („50/50" statt „12,34 €").
+Gerechnet wird kaufmännisch wie überall; bei ungeraden Cent trägt der Besitzer
+den halben Cent mehr. Weil der Cent-Betrag gespeichert wird und nicht die
+Regel, ist eine spätere Aufteilung 30/70 **reine Oberfläche** und braucht keine
+Migration — `amount_cents` im Request überschreibt die Berechnung schon heute.
+
+Würde der Saldo stattdessen bei jedem Aufruf aus der Buchung abgeleitet, änderte
+eine Korrektur an der Buchung rückwirkend eine Schuld, die vielleicht längst
+beglichen ist.
+
+### Es gibt kein Benutzerverzeichnis
+
+Geteilt wird über die **Benutzer-ID**, die man vom Gegenüber bekommen hat. Kein
+Endpunkt listet oder durchsucht Benutzer, auch nicht mit gültiger Anmeldung.
+Eine Auswahlliste aller Konten auf dem Host wäre bei einer selbstgehosteten App
+für zwei bis drei Personen kein Komfort, sondern eine Auskunft darüber, wer
+hier sonst noch ein Konto hat.
+
+`GET /api/shares/counterparts` sieht nach einer Ausnahme aus und ist keine: es
+liefert ausschließlich Personen, mit denen der Aufrufer **bereits geteilt hat**.
+Die „Zuletzt"-Chips im Teilen-Dialog entstehen also erst durch Benutzung und
+sind selbstbeschränkend.
+
+### Wer was darf
+
+- **Anlegen** darf nur, wem die Buchung gehört. Eine fremde Buchung ist 404.
+- **Ausgleichen** dürfen beide. Wer bezahlt hat, weiß es zuerst; wer Geld
+  bekommen hat, auch. Ein einseitiges Recht hieße, dass einer auf den anderen
+  warten muss, um eine erledigte Zeile loszuwerden. `settled_by_id` hält fest,
+  wer es war — sonst ist hinterher unklar, ob gezahlt oder verzichtet wurde.
+- **Zurücknehmen** darf nur der Besitzer. Sonst löschte der Schuldner die
+  Forderung gegen sich selbst weg.
+- Rückgängig machen geht: ein Fehlklick wäre sonst nur über die DB zu beheben.
+
+`UNIQUE (transaction_id, counterpart_id)` verhindert, dass dieselbe Buchung
+zweimal mit derselben Person geteilt wird — das wäre keine Korrektur, sondern
+eine stille Verdopplung der Schuld.
+
+**Der Gegenpart sieht die Buchung, aber nicht das Belegbild.** Händler, Betrag,
+Datum und Kategorie stehen im Posten; `/api/receipts/{id}/image` bleibt beim
+Eigentümer. Ein Bon zeigt mehr, als für eine Schuld nötig ist.
+
+### Salden
+
+Ein SQL-Aggregat über beide Richtungen (`CASE` auf `owner_id`), gruppiert nach
+Gegenpart **und Währung**. Verschiedene Währungen werden nicht addiert, aus
+demselben Grund wie auf der Auswertungsseite. Beglichene Posten fallen aus dem
+Saldo, bleiben aber in „Zuletzt geteilt": die Liste beantwortet „mit wem hatte
+ich zu tun", nicht „wer schuldet mir".
+
 ## Auswertung
 
-`/auswertung` zeigt einen Monat oder ein Jahr: vier Kennzahlen, einen Ring
-„wohin geht das Geld", zwölf Monatsbalken und zwei Ranglisten. Gerechnet wird
-in `app/services/reporting.py`, acht Aggregate, keine Schleife über Buchungen.
+`/` ist die Startseite und zeigt einen Monat oder ein Jahr: vier Kennzahlen,
+einen Ring „wohin geht das Geld", zwölf Monatsbalken und zwei Ranglisten.
+Gerechnet wird in `app/services/reporting.py`, acht Aggregate, keine Schleife
+über Buchungen. Die Buchungsliste liegt auf `/buchungen`; `/auswertung` bleibt
+als 307-Umleitung auf `/` bestehen, damit alte Lesezeichen weiter funktionieren.
 
 **Die große Zahl in der Mitte ist kein Kontostand.** Sie ist die Summe aller je
 erfassten Buchungen. Einen Kontostand kann diese App nicht kennen — es gibt
@@ -834,6 +1010,12 @@ docker compose exec ocr python -c \
 docker compose exec api python tools/ocr-bakeoff/export_groundtruth.py
 cd tools/ocr-bakeoff && ./run.sh doctr && python3 compare.py
 
+# Benutzer (es gibt keine Registrierungsseite)
+docker compose exec api python -m app.users add lucas
+docker compose exec api python -m app.users list
+docker compose exec api python -m app.users passwd lucas
+docker compose exec api python -m app.users token lucas --rotate
+
 # Shell / DB
 docker compose exec api bash
 docker compose exec db psql -U finance -d finance
@@ -861,10 +1043,11 @@ Siehe `.env.example`. Kurzfassung:
 | Variable             | Bedeutung                                        |
 | -------------------- | ------------------------------------------------ |
 | `DATABASE_URL`       | `postgresql+asyncpg://…` — Treiber muss `asyncpg` sein |
-| `API_TOKEN`          | Bearer-Token für `/api/*`                        |
+| `API_TOKEN`          | **Nur noch für Migration 0005** — Token des Bootstrap-Benutzers |
+| `BOOTSTRAP_USER`     | Anmeldename für denselben, Default `admin`       |
 | `DATA_DIR`           | Wurzel für Belege, Default `/data`               |
 | `LOG_LEVEL`          | `DEBUG` … `CRITICAL`                             |
-| `RECEIPT_KEEP_COUNT` | Wie viele Belegbilder auf der Platte bleiben     |
+| `RECEIPT_KEEP_COUNT` | Belegbilder je Benutzer auf der Platte           |
 | `OCR_URL`            | `http://ocr:8080` — leer schaltet auf `NoopOCR`  |
 | `OCR_TIMEOUT_S`      | Zeitgrenze pro Aufruf, Default 120               |
 | `OCR_CONF_THRESHOLD` | Ab wann der Dienst die Drehung anzweifelt (0.70) |
@@ -873,7 +1056,19 @@ Siehe `.env.example`. Kurzfassung:
 
 ## Bewusst nicht gebaut
 
-Bankanbindung, PayPal, Splitwise, Kategorien-Verwaltung, Budgets,
-Multi-User, Reverse Proxy. Die Struktur ist dafür offen gehalten
-(`source`-Muster, OCR-Protocol, nullable `transaction_id`), aber nichts davon
-wird jetzt implementiert. Nicht vorauseilend anfangen.
+Bankanbindung, PayPal, Kategorien-Verwaltung, Budgets, Reverse Proxy. Die
+Struktur ist dafür offen gehalten (`source`-Muster, OCR-Protocol, nullable
+`transaction_id`), aber nichts davon wird jetzt implementiert. Nicht
+vorauseilend anfangen.
+
+Auch weiterhin nicht gebaut, obwohl es jetzt Benutzer gibt: Rollen und Rechte,
+eine Benutzerverwaltung in der Oberfläche, eine Registrierungsseite, ein
+Benutzerverzeichnis. Konten legt die CLI an, und wer teilen will, braucht die
+Benutzer-ID vom Gegenüber.
+
+> **Mehrbenutzer und geteilte Kosten standen hier einmal auf der Liste.** Das
+> ist seit August 2026 überholt — beides ist gebaut, siehe „Auth" und
+> „Geteilte Kosten". Was bleibt, ist die Grenze: geteilt wird ein *Schuldposten*
+> neben der Buchung, keine gemeinsame Kasse. Es gibt keine Buchung, die zwei
+> Leuten gehört, und das soll auch so bleiben — sonst ist als Nächstes zu
+> klären, wer sie ändern darf und wessen Auswertung sie zählt.

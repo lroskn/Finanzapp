@@ -17,22 +17,10 @@
       {{ booked.amount_cents | cents(booked.currency) }} bei
       {{ booked.merchant or "—" }},
       {{ booked.booked_at.strftime("%d.%m.%Y %H:%M") }} UTC.
-      <a href="/">Zur Übersicht</a>
+      <a href="/buchungen">Zur Übersicht</a>
     </div>
   {% endif %}
 
-  <fieldset id="token-box" hidden>
-    <legend>API-Token</legend>
-    <label>
-      Token aus <code>API_TOKEN</code>
-      <input type="password" id="token" autocomplete="off" placeholder="500020d6…">
-    </label>
-    <button type="button" id="token-save">Token merken</button>
-    <p class="hint">
-      Wird auch fürs Belegbild gebraucht — das liegt hinter derselben Auth wie
-      alles unter <code>/api</code>.
-    </p>
-  </fieldset>
 
   <div class="split">
     <div class="beleg">
@@ -168,34 +156,16 @@
   const DRAFT_KEY = `pruefen:${ATTACHMENT_ID}`;
   const MERCHANT_CATEGORIES = {{ merchant_categories | tojson }};
 
-  /* ---------- Token ---------------------------------------------------- */
-
-  function requireToken() {
-    if (A.hasToken()) return true;
-    $("token-box").hidden = false;
-    $("token").focus();
-    return false;
-  }
-  if (!A.hasToken()) $("token-box").hidden = false;
-
-  $("token-save").addEventListener("click", () => {
-    if (!A.setToken($("token").value)) return;
-    $("token-box").hidden = true;
-    loadImage();
-  });
-
   /* ---------- Belegbild ------------------------------------------------ */
 
-  /* Das Bild liegt hinter dem Token, ein <img src> kann aber keinen
-     Authorization-Header mitschicken. Also per fetch holen und als Blob-URL
-     einhängen. */
+  /* Das Bild liegt hinter der Auth und zusätzlich hinter dem Eigentümer.
+     Per fetch holen und als Blob-URL einhängen: das Sitzungscookie ginge
+     zwar auch bei einem <img src> mit, aber so bleibt der Weg derselbe wie
+     vorher, und ein 404 landet als Text neben dem Rahmen statt als kaputtes
+     Bildsymbol. */
   let blobUrl = null;
 
   async function loadImage() {
-    if (!A.hasToken()) {
-      $("beleg-msg").textContent = "Token hinterlegen, dann erscheint das Bild.";
-      return;
-    }
     try {
       const res = await A.api(`/api/receipts/${ATTACHMENT_ID}/image`);
       if (!res.ok) {
@@ -325,7 +295,7 @@
     const name = f.name.value.trim();
     f.chips.hidden = true;
     f.chips.innerHTML = "";
-    if (!name || !A.hasToken()) return;
+    if (!name) return;
 
     const params = new URLSearchParams({ name });
     const merchant = $("merchant").value.trim();
@@ -550,7 +520,6 @@
   $("booking-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const msg = $("msg");
-    if (!requireToken()) return A.show(msg, "Erst den Token hinterlegen.", false);
 
     const receipt = receiptCents();
     if (receipt === null) return A.show(msg, "Belegsumme fehlt oder ist unlesbar.", false);
@@ -639,7 +608,6 @@
 
   async function loadProposal({ silent = false } = {}) {
     const hint = $("ocr-hint");
-    if (!A.hasToken()) return false;
 
     let data;
     try {
@@ -722,7 +690,6 @@
 
   async function classifyUnknown() {
     const hint = $("ocr-hint");
-    if (!requireToken()) return;
 
     const offen = itemRows().filter((tr) => {
       const f = rowFields(tr);

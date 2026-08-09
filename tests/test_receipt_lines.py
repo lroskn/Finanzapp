@@ -31,7 +31,7 @@ from app.services.receipt_lines import (
     parse_page,
     parse_raw,
 )
-from tests.conftest import AUTH
+from tests.conftest import AUTH, owner_id
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ocr"
 
@@ -496,6 +496,7 @@ async def _attachment_mit_rohdaten(session, raw: dict | None, status: str = "nee
     from app.models.attachment import Attachment
 
     attachment = Attachment(
+        user_id=await owner_id(session),
         sha256=uuid.uuid4().hex,
         mime_type="image/jpeg",
         ocr_raw=raw,

@@ -3,7 +3,10 @@
 Die Regeln, in dieser Reihenfolge:
 
 1. Das Fenster der geschonten Belege umfasst die ``keep_count`` **neuesten
-   Attachments, die noch eine Datei haben** — unabhängig vom Status.
+   Attachments dieses Benutzers, die noch eine Datei haben** — unabhängig vom
+   Status. Gezählt wird je Benutzer, nicht über die ganze Tabelle: sonst
+   räumte reger Betrieb des einen die Belege des anderen weg, obwohl der seit
+   Wochen nichts hochgeladen hat.
 2. Von den älteren wird gelöscht, was in ``DELETABLE_OCR_STATUSES`` steht.
 3. ``pending`` und ``needs_review`` werden nie gelöscht, egal wie alt.
 
@@ -55,9 +58,12 @@ assert not (DELETABLE_OCR_STATUSES & PROTECTED_OCR_STATUSES), (
 
 
 async def cleanup_receipt_files(
-    session: AsyncSession, keep_count: int | None = None
+    session: AsyncSession, user_id: uuid.UUID, keep_count: int | None = None
 ) -> list[uuid.UUID]:
-    """Räumt alte Belegbilder ab. Gibt die IDs der geleerten Attachments zurück."""
+    """Räumt alte Belegbilder **eines Benutzers** ab.
+
+    Gibt die IDs der geleerten Attachments zurück.
+    """
     if keep_count is None:
         keep_count = get_settings().receipt_keep_count
 
@@ -66,7 +72,7 @@ async def cleanup_receipt_files(
     # Cleanup ließe dauerhaft mehr Dateien liegen als gedacht.
     older_than_window = (
         select(Attachment.id)
-        .where(Attachment.file_path.is_not(None))
+        .where(Attachment.user_id == user_id, Attachment.file_path.is_not(None))
         .order_by(Attachment.created_at.desc(), Attachment.id.desc())
         .offset(keep_count)
         .subquery()
@@ -74,6 +80,7 @@ async def cleanup_receipt_files(
 
     candidates = await session.scalars(
         select(Attachment).where(
+            Attachment.user_id == user_id,
             Attachment.id.in_(select(older_than_window.c.id)),
             Attachment.ocr_status.in_(DELETABLE_OCR_STATUSES),
         )
@@ -105,15 +112,18 @@ def _unlink(path: Path) -> None:
         return
 
     # rmdir wirft, solange noch etwas drin liegt — genau das ist die Prüfung.
-    for parent in (path.parent, path.parent.parent):
+    # Drei Ebenen, seit der Benutzer mit im Pfad steht: <user>/YYYY/MM.
+    for parent in (path.parent, path.parent.parent, path.parent.parent.parent):
         with contextlib.suppress(OSError):
             parent.rmdir()
 
 
-async def cleanup_receipt_files_task(keep_count: int | None = None) -> None:
+async def cleanup_receipt_files_task(
+    user_id: uuid.UUID, keep_count: int | None = None
+) -> None:
     """BackgroundTask-Einstieg: öffnet eine eigene Session.
 
     Die Request-Session ist zum Ausführungszeitpunkt bereits geschlossen.
     """
     async with get_sessionmaker()() as session:
-        await cleanup_receipt_files(session, keep_count)
+        await cleanup_receipt_files(session, user_id, keep_count)

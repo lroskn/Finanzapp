@@ -42,7 +42,11 @@ class SumMismatch(ValueError):
 
 
 async def find_by_attachment(session: AsyncSession, attachment: Attachment) -> Transaction | None:
-    """Die Buchung zu einem Beleg, falls es sie schon gibt."""
+    """Die Buchung zu einem Beleg, falls es sie schon gibt.
+
+    Kein Eigentümerfilter nötig: der Beleg wurde bereits als eigener geladen
+    (``receipts.find_by_id``), und seine Buchung gehört demselben Benutzer.
+    """
     if attachment.transaction_id is None:
         return None
     return await session.scalar(
@@ -81,6 +85,7 @@ async def book_receipt(
             raise SumMismatch(expected=payload.amount_cents, actual=actual)
 
     transaction = Transaction(
+        user_id=attachment.user_id,
         booked_at=payload.booked_at or utcnow(),
         merchant=payload.merchant,
         amount_cents=payload.amount_cents,
@@ -108,6 +113,7 @@ async def book_receipt(
         await session.rollback()
         duplicate = await session.scalar(
             select(Transaction).where(
+                Transaction.user_id == attachment.user_id,
                 Transaction.source == SOURCE_RECEIPT,
                 Transaction.external_id == attachment.sha256,
             )

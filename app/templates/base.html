@@ -77,9 +77,13 @@
     .empty { padding: 3rem 0; text-align: center; color: var(--muted); }
     footer { margin-top: 2rem; color: var(--muted); font-size: .8rem; }
 
-    nav { display: flex; gap: 1rem; margin-bottom: 1.5rem; font-size: .875rem; }
+    nav { display: flex; gap: 1rem; margin-bottom: 1.5rem; font-size: .875rem;
+          flex-wrap: wrap; align-items: baseline; }
     nav a { color: var(--muted); text-decoration: none; }
     nav a.active { color: var(--fg); font-weight: 600; }
+    /* Das eigene Konto rechts, abgesetzt: es ist kein Navigationsziel unter
+       Gleichen, sondern die Ecke, in der man selbst steht. */
+    nav .nav-me { margin-left: auto; }
 
     /* Formulare. 16px auf den Feldern ist Absicht: darunter zoomt iOS Safari
        beim Fokus in das Feld hinein und die Seite steht schief. */
@@ -295,38 +299,34 @@
     .bars a:focus-visible .hit { fill: color-mix(in srgb, var(--fg) 10%, transparent); }
     .bars .tick { fill: var(--muted); font-size: 11px; text-anchor: middle; }
   </style>
-</head>
-<body>
-  <main>
-    <nav>
-      <a href="/" {% if page == "index" %}class="active"{% endif %}>Buchungen</a>
-      <a href="/auswertung" {% if page == "auswertung" %}class="active"{% endif %}>Auswertung</a>
-      <a href="/neu" {% if page == "neu" %}class="active"{% endif %}>Erfassen</a>
-      <a href="/pruefen" {% if page == "pruefen" %}class="active"{% endif %}>Prüfen</a>
-    </nav>
-    {% block content %}{% endblock %}
-  </main>
 
   <script>
   /* Geteilte Helfer für alle Seiten, die gegen /api/* sprechen.
+
+     Steht im <head> und nicht am Seitenende, damit die Definition **vor**
+     jeder Benutzung liegt. Das ist keine Stilfrage: eingebundene Teilstücke
+     wie _teilen_dialog.html bringen ihr eigenes <script> mit und landen damit
+     im content-Block, also oberhalb des Seitenendes. Stand die Definition
+     weiter unten, war App dort undefined — der Teilen-Knopf hat genau so eine
+     Weile nichts getan, ohne dass irgendwo ein Fehler sichtbar wurde. Ein Test
+     hängt daran (test_app_helfer_stehen_vor_ihrer_benutzung); er verlangt,
+     dass die erste Erwähnung im Dokument die Definition ist — deshalb wird
+     der Name hier absichtlich nicht ausgeschrieben.
+
+     Bedingung dafür: dieser Block darf beim Definieren **das DOM nicht
+     anfassen**. Er legt nur Funktionen an; wer hier ein
+     document.getElementById ergänzt, bricht das.
+
      erfassen.html hat historisch eine eigene Kopie und bleibt vorerst so —
      die Seite läuft, und ein Umbau ohne Tests wäre Risiko ohne Gegenwert. */
   window.App = (() => {
     "use strict";
 
-    const TOKEN_KEY = "finance_token";
-    let token = localStorage.getItem(TOKEN_KEY) || "";
-
-    const hasToken = () => Boolean(token);
-    const setToken = (value) => {
-      token = value.trim();
-      if (token) localStorage.setItem(TOKEN_KEY, token);
-      return Boolean(token);
-    };
-    const forgetToken = () => {
-      localStorage.removeItem(TOKEN_KEY);
-      token = "";
-    };
+    /* Kein Token mehr im Browser. Der Ausweis ist das Sitzungscookie, das
+       der Server beim Anmelden gesetzt hat — HttpOnly, für JS also
+       unsichtbar und unstehlbar. Der persönliche API-Token existiert
+       weiterhin, aber nur noch für Dinge ohne Browser (iPhone-Shortcuts);
+       einsehbar ist er unter /einstellungen. */
 
     /* Euro-Eingabe → Cent-Integer, ohne float. 19,99 ist als float nicht
        19,99, und diese Ungenauigkeit soll die API gar nicht erst erreichen.
@@ -395,8 +395,7 @@
 
     async function describeError(res) {
       if (res.status === 401) {
-        forgetToken();
-        return "Token abgelehnt (401). Bitte neu eingeben.";
+        return "Sitzung abgelaufen — bitte neu anmelden.";
       }
       let detail = "";
       try {
@@ -410,22 +409,58 @@
       return `Fehler ${res.status}: ${detail}`;
     }
 
-    /* Einziger Weg zur API. Hängt den Token an; JSON-Bodies werden serialisiert,
-       FormData bleibt unangetastet (den Multipart-Boundary macht der Browser). */
-    function api(url, { json, ...opts } = {}) {
-      const headers = { "Authorization": `Bearer ${token}`, ...(opts.headers || {}) };
+    /* Einziger Weg zur API. Das Sitzungscookie geht automatisch mit
+       (same-origin); JSON-Bodies werden serialisiert, FormData bleibt
+       unangetastet (den Multipart-Boundary macht der Browser).
+
+       Bei 401 wird auf die Anmeldeseite geschickt statt eine Fehlermeldung
+       anzuzeigen: eine abgelaufene Sitzung ist kein Bedienfehler, und die
+       Seite, auf der man stand, kommt über ?next= zurück. */
+    async function api(url, { json, ...opts } = {}) {
+      const headers = { ...(opts.headers || {}) };
       if (json !== undefined) {
         headers["Content-Type"] = "application/json";
         opts.body = JSON.stringify(json);
       }
-      return fetch(url, { ...opts, headers });
+      const res = await fetch(url, { ...opts, headers, credentials: "same-origin" });
+      if (res.status === 401) {
+        const back = encodeURIComponent(location.pathname + location.search);
+        location.href = `/login?next=${back}`;
+      }
+      return res;
     }
 
-    return { TOKEN_KEY, hasToken, setToken, forgetToken, api,
+    async function logout() {
+      await api("/api/auth/logout", { method: "POST" });
+      location.href = "/login";
+    }
+
+    return { api, logout,
              eurosToCents, formatCents, centsToInput, guessCategory,
              show, describeError };
   })();
   </script>
+</head>
+<body>
+  <main>
+    {# Ohne Anmeldung gibt es nichts zu navigieren — jedes Ziel würde nur auf
+       die Anmeldeseite zurückwerfen. #}
+    {% if user %}
+    <nav>
+      <a href="/" {% if page == "auswertung" %}class="active"{% endif %}>Auswertung</a>
+      <a href="/buchungen" {% if page == "buchungen" %}class="active"{% endif %}>Buchungen</a>
+      <a href="/geteilt" {% if page == "geteilt" %}class="active"{% endif %}>Geteilt</a>
+      <a href="/neu" {% if page == "neu" %}class="active"{% endif %}>Erfassen</a>
+      <a href="/pruefen" {% if page == "pruefen" %}class="active"{% endif %}>Prüfen</a>
+      {% if user %}
+        <a class="nav-me {% if page == "einstellungen" %}active{% endif %}"
+           href="/einstellungen" title="Einstellungen">{{ user.label }}</a>
+      {% endif %}
+    </nav>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
   {% block scripts %}{% endblock %}
 </body>
 </html>

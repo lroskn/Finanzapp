@@ -1,0 +1,228 @@
+{% extends "base.html" %}
+
+{% block title %}Einstellungen{% endblock %}
+
+{% block content %}
+  <h1>Einstellungen</h1>
+  <p class="sub">{{ user.label }} · angemeldet als <code>{{ user.handle }}</code></p>
+
+  {# ----------------------------------------------------------------- ID #}
+  <fieldset>
+    <legend>Benutzer-ID</legend>
+    <p class="hint" style="margin-bottom:.6rem">
+      Das ist deine Kennung zum Teilen. Gib sie weiter, wenn jemand eine
+      Buchung mit dir teilen soll — es gibt bewusst keine Benutzerliste, in der
+      man sich gegenseitig findet.
+    </p>
+    <div class="idrow">
+      <code class="bigid" id="public-id">{{ user.public_id }}</code>
+      <button type="button" class="ghost" data-copy="public-id">Kopieren</button>
+    </div>
+  </fieldset>
+
+  {# -------------------------------------------------------------- Token #}
+  <fieldset>
+    <legend>API-Token</legend>
+    <p class="hint" style="margin-bottom:.6rem">
+      Für Zugriffe ohne Browser — iPhone-Shortcuts, <code>curl</code>, Skripte.
+      Als Header mitschicken: <code>Authorization: Bearer &lt;token&gt;</code>.
+      Im Browser brauchst du ihn nicht; dort zählt deine Anmeldung.
+    </p>
+
+    <div class="idrow">
+      <code class="token" id="token-value" data-hidden="1">••••••••••••••••••••••••</code>
+      <button type="button" class="ghost" id="reveal">Anzeigen</button>
+      <button type="button" class="ghost" id="copy-token" hidden>Kopieren</button>
+    </div>
+    <p class="hint">Erzeugt am {{ user.api_token_created_at.strftime("%d.%m.%Y") }}.</p>
+
+    <details class="danger">
+      <summary>Token erneuern</summary>
+      <p class="hint">
+        Der alte Token gilt danach <strong>sofort</strong> nicht mehr. Jeder
+        eingerichtete Shortcut muss neu befüllt werden. Deine Anmeldung im
+        Browser bleibt bestehen — das sind zwei verschiedene Dinge.
+      </p>
+      <button type="button" class="ghost warn" id="rotate">Token jetzt erneuern</button>
+    </details>
+  </fieldset>
+
+  {# ----------------------------------------------------------- Passwort #}
+  <fieldset>
+    <legend>Passwort</legend>
+    {% if not has_password %}
+      <p class="msg err" style="margin-top:0">
+        Für dieses Konto ist noch kein Passwort gesetzt. Anmelden geht erst
+        nach <code>python -m app.users passwd {{ user.handle }}</code>.
+      </p>
+    {% endif %}
+    <form id="pw-form">
+      <label>
+        Aktuelles Passwort
+        <input id="pw-current" type="password" autocomplete="current-password" required>
+      </label>
+      <label>
+        Neues Passwort <span class="hint">(mindestens 8 Zeichen)</span>
+        <input id="pw-new" type="password" autocomplete="new-password"
+               minlength="8" required>
+      </label>
+      <button type="submit" class="ghost">Passwort ändern</button>
+    </form>
+  </fieldset>
+
+  {# --------------------------------------------------------- Sitzungen #}
+  <fieldset>
+    <legend>Angemeldete Geräte</legend>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Gerät</th>
+            <th>Zuletzt gesehen</th>
+            <th>Läuft ab</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row, current in sessions %}
+            <tr>
+              <td>
+                {{ row.user_agent or "Unbekannt" }}
+                {% if current %}<span class="tag">diese Sitzung</span>{% endif %}
+              </td>
+              <td class="date">{{ row.last_seen_at.strftime("%d.%m.%Y %H:%M") }} UTC</td>
+              <td class="date">{{ row.expires_at.strftime("%d.%m.%Y") }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="row" style="margin-top:1rem">
+      <button type="button" class="ghost" id="logout">Abmelden</button>
+      <button type="button" class="ghost warn" id="logout-all">
+        Auf allen anderen Geräten abmelden
+      </button>
+    </div>
+  </fieldset>
+
+  <div id="msg" hidden></div>
+
+  <style>
+    .idrow { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+    .bigid { font-size: 1.6rem; font-weight: 600; letter-spacing: .12em;
+             font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+             font-size: .875rem; word-break: break-all; flex: 1; min-width: 12rem;
+             padding: .45rem .5rem; border: 1px solid var(--line); border-radius: 6px; }
+    button.ghost { width: auto; background: none; color: var(--fg);
+                   border: 1px solid var(--line); font-weight: 500; }
+    button.ghost:hover { border-color: var(--fg); }
+    button.ghost.warn { color: var(--neg); border-color: var(--neg); }
+    details.danger { margin-top: 1rem; }
+    details.danger summary { font-size: .8rem; color: var(--muted); cursor: pointer; }
+  </style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  "use strict";
+  const A = window.App;
+  const $ = (id) => document.getElementById(id);
+  const msg = () => $("msg");
+
+  /* Der Token steht bewusst NICHT im Markup, obwohl die Seite hinter der
+     Anmeldung liegt: so taucht er nicht im Seitenquelltext auf, den ein
+     Browser cachet oder ein Screenshot mitnimmt. Er wird erst geholt, wenn
+     jemand danach fragt. */
+  let tokenValue = null;
+
+  async function fetchToken() {
+    if (tokenValue !== null) return tokenValue;
+    const res = await A.api("/api/me");
+    if (!res.ok) throw new Error(await A.describeError(res));
+    tokenValue = (await res.json()).api_token;
+    return tokenValue;
+  }
+
+  $("reveal").addEventListener("click", async () => {
+    const el = $("token-value");
+    if (el.dataset.hidden === "0") {
+      el.textContent = "••••••••••••••••••••••••";
+      el.dataset.hidden = "1";
+      $("reveal").textContent = "Anzeigen";
+      $("copy-token").hidden = true;
+      return;
+    }
+    try {
+      el.textContent = await fetchToken();
+      el.dataset.hidden = "0";
+      $("reveal").textContent = "Verbergen";
+      $("copy-token").hidden = false;
+    } catch (err) {
+      A.show(msg(), err.message, false);
+    }
+  });
+
+  async function copy(text, label) {
+    try {
+      await navigator.clipboard.writeText(text);
+      A.show(msg(), `${label} kopiert.`, true);
+    } catch {
+      /* Ohne HTTPS gibt es in manchen Browsern keine Zwischenablage. Dann
+         wenigstens markieren, damit Strg-C funktioniert — eine Fehlermeldung
+         allein hülfe hier niemandem weiter. */
+      A.show(msg(), `${label} konnte nicht kopiert werden — bitte markieren.`, false);
+    }
+  }
+
+  document.querySelectorAll("[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      copy($(btn.dataset.copy).textContent.trim(), "Benutzer-ID"));
+  });
+
+  $("copy-token").addEventListener("click", async () => {
+    try {
+      await copy(await fetchToken(), "Token");
+    } catch (err) {
+      A.show(msg(), err.message, false);
+    }
+  });
+
+  $("rotate").addEventListener("click", async () => {
+    if (!confirm("Neuen Token erzeugen? Der alte gilt sofort nicht mehr.")) return;
+    const res = await A.api("/api/me/token", { method: "POST" });
+    if (!res.ok) return A.show(msg(), await A.describeError(res), false);
+
+    tokenValue = (await res.json()).api_token;
+    const el = $("token-value");
+    el.textContent = tokenValue;
+    el.dataset.hidden = "0";
+    $("reveal").textContent = "Verbergen";
+    $("copy-token").hidden = false;
+    A.show(msg(), "Neuer Token erzeugt — jetzt in die Shortcuts übertragen.", true);
+  });
+
+  $("pw-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const res = await A.api("/api/me/password", {
+      method: "POST",
+      json: { current_password: $("pw-current").value, new_password: $("pw-new").value },
+    });
+    if (!res.ok) return A.show(msg(), await A.describeError(res), false);
+
+    $("pw-form").reset();
+    A.show(msg(), "Passwort geändert.", true);
+  });
+
+  $("logout").addEventListener("click", () => A.logout());
+
+  $("logout-all").addEventListener("click", async () => {
+    if (!confirm("Alle anderen Geräte abmelden?")) return;
+    const res = await A.api("/api/auth/logout-all", { method: "POST" });
+    if (!res.ok) return A.show(msg(), await A.describeError(res), false);
+    location.reload();
+  });
+})();
+</script>
+{% endblock %}

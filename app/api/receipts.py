@@ -8,8 +8,9 @@ from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Response, U
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import SessionDep, SettingsDep
+from app.api.deps import CurrentUser, SessionDep, SettingsDep
 from app.models.attachment import Attachment
+from app.models.user import User
 from app.ocr.tasks import process_attachment
 from app.schemas.alias import AliasOut, SuggestionOut
 from app.schemas.expense import ExpenseOut
@@ -43,6 +44,7 @@ router = APIRouter(tags=["receipts"])
 async def upload_receipts(
     session: SessionDep,
     settings: SettingsDep,
+    user: CurrentUser,
     background_tasks: BackgroundTasks,
     file: Annotated[list[UploadFile], File(description="Ein oder mehrere Belegbilder")],
 ) -> ReceiptUploadResponse:
@@ -54,7 +56,9 @@ async def upload_receipts(
 
     results: list[AttachmentOut] = []
     for upload in file:
-        attachment, is_duplicate = await service.store_upload(session, upload, settings)
+        attachment, is_duplicate = await service.store_upload(
+            session, upload, settings, user_id=user.id
+        )
 
         out = AttachmentOut.model_validate(attachment)
         out.duplicate = is_duplicate
@@ -66,13 +70,21 @@ async def upload_receipts(
             background_tasks.add_task(process_attachment, attachment.id)
 
     # Läuft nach der Antwort, deshalb kostet der Cleanup den Upload keine Zeit.
-    background_tasks.add_task(cleanup_receipt_files_task)
+    # Je Benutzer: das Aufbewahrungsfenster ist seins, nicht das der Tabelle.
+    background_tasks.add_task(cleanup_receipt_files_task, user.id)
 
     return ReceiptUploadResponse(attachments=results)
 
 
-async def _load_attachment(session: AsyncSession, attachment_id: uuid.UUID) -> Attachment:
-    attachment = await service.find_by_id(session, attachment_id)
+async def _load_attachment(
+    session: AsyncSession, attachment_id: uuid.UUID, user: User
+) -> Attachment:
+    """Lädt einen **eigenen** Beleg oder wirft 404.
+
+    Fremd und nicht vorhanden sind von außen dasselbe: eine 403 verriete, dass
+    es den Beleg gibt, und ein Beleg zeigt Uhrzeit, Filiale und Kartenziffern.
+    """
+    attachment = await service.find_by_id(session, attachment_id, user.id)
     if attachment is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Beleg nicht gefunden"
@@ -84,17 +96,19 @@ async def _load_attachment(session: AsyncSession, attachment_id: uuid.UUID) -> A
     "/receipts/{attachment_id}/image",
     summary="Belegbild ausliefern",
     description=(
-        "Liegt hinter dem Token wie alle /api-Routen. Die Prüfseite holt das "
-        "Bild deshalb per fetch und hängt es als Blob ins <img> — ein direktes "
-        "src-Attribut kann keinen Authorization-Header mitschicken."
+        "Liegt hinter der Auth wie alle /api-Routen und zusätzlich hinter dem "
+        "Eigentümer: fremde Belege sind nicht abrufbar, auch nicht mit gültiger "
+        "Anmeldung."
     ),
     responses={
         404: {"description": "Beleg unbekannt, oder das Bild wurde von der Retention geräumt"}
     },
     response_class=FileResponse,
 )
-async def receipt_image(attachment_id: uuid.UUID, session: SessionDep) -> FileResponse:
-    attachment = await _load_attachment(session, attachment_id)
+async def receipt_image(
+    attachment_id: uuid.UUID, session: SessionDep, user: CurrentUser
+) -> FileResponse:
+    attachment = await _load_attachment(session, attachment_id, user)
 
     if attachment.file_path is None:
         # Die Zeile lebt weiter, nur die Datei ist weg. Das ist der Normalfall
@@ -132,8 +146,10 @@ async def receipt_image(attachment_id: uuid.UUID, session: SessionDep) -> FileRe
     ),
     responses={404: {"description": "Beleg nicht gefunden"}},
 )
-async def receipt_lines(attachment_id: uuid.UUID, session: SessionDep) -> ReceiptLinesResponse:
-    attachment = await _load_attachment(session, attachment_id)
+async def receipt_lines(
+    attachment_id: uuid.UUID, session: SessionDep, user: CurrentUser
+) -> ReceiptLinesResponse:
+    attachment = await _load_attachment(session, attachment_id, user)
 
     parsed = parser.parse_raw(attachment.ocr_raw)
     if parsed is None:
@@ -210,10 +226,11 @@ async def book_receipt(
     attachment_id: uuid.UUID,
     payload: ReceiptBookingCreate,
     session: SessionDep,
+    user: CurrentUser,
     response: Response,
     background_tasks: BackgroundTasks,
 ) -> ExpenseOut:
-    attachment = await _load_attachment(session, attachment_id)
+    attachment = await _load_attachment(session, attachment_id, user)
 
     try:
         transaction, created = await booking_service.book_receipt(session, attachment, payload)
@@ -224,7 +241,7 @@ async def book_receipt(
 
     if created:
         # Erst jetzt ist der Beleg löschbar, also lohnt der Cleanup überhaupt.
-        background_tasks.add_task(cleanup_receipt_files_task)
+        background_tasks.add_task(cleanup_receipt_files_task, user.id)
 
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return ExpenseOut.model_validate(transaction)

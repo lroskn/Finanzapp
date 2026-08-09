@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+
+{% block title %}Geteilt{% endblock %}
+
+{% macro person(share) -%}
+  {%- if share.owner_id == user.id -%}{{ share.counterpart.label }}
+  {%- else -%}{{ share.owner.label }}{%- endif -%}
+{%- endmacro %}
+
+{% macro signed(share) -%}
+  {#- Immer aus Sicht des Betrachters. Die Drehung steckt in signed_for(),
+      damit sie nicht an zwei Stellen unterschiedlich ausfällt. -#}
+  {%- set cents = share.signed_for(user.id) -%}
+  <span class="{{ 'pos' if cents > 0 else 'neg' }}">
+    {{ cents | cents(share.transaction.currency) }}
+  </span>
+{%- endmacro %}
+
+{% block content %}
+  <h1>Geteilt</h1>
+  <p class="sub">
+    Wer wem was schuldet. Geteilte Buchungen bleiben in der Auswertung dessen,
+    der sie erfasst hat — hier steht nur der Ausgleich daneben.
+  </p>
+
+  {# ------------------------------------------------------------- Salden #}
+  {#  Die Richtung steht als Satz über der Zahl, und die Zahl selbst ist
+      **vorzeichenlos**. Ein „−12,34 €" zwingt sonst jedes Mal dazu, aus dem
+      Minus zurückzuübersetzen, wer hier wem etwas schuldet — und genau das ist
+      die einzige Frage, die diese Seite beantworten soll. #}
+  {% if balances %}
+    <div class="cards">
+      {% for b in balances %}
+        <div class="card">
+          <div class="card-label">
+            {% if b.net_cents > 0 %}
+              {{ b.counterpart.label }} schuldet dir
+            {% elif b.net_cents < 0 %}
+              Du schuldest {{ b.counterpart.label }}
+            {% else %}
+              {{ b.counterpart.label }} — ausgeglichen
+            {% endif %}
+          </div>
+          <div class="card-value {{ 'pos' if b.net_cents > 0 else 'neg' }}">
+            {{ (b.net_cents if b.net_cents > 0 else -b.net_cents) | cents(b.currency) }}
+          </div>
+          {# Gebeugt wie der Elemente-Zähler in der Buchungsliste: „1 offener
+             Posten", nicht „1 offene Posten". #}
+          <div class="card-note">
+            {% if b.open_count == 1 %}1 offener Posten
+            {% else %}{{ b.open_count }} offene Posten{% endif %}
+            · ID <code>{{ b.counterpart.public_id }}</code>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {# -------------------------------------------------------------- Offen #}
+  <h2>Offen</h2>
+  {% if open_shares %}
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Datum</th>
+            <th>Mit wem</th>
+            <th>Buchung</th>
+            <th>Aufteilung</th>
+            <th class="amount">Betrag</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in open_shares %}
+            <tr data-share="{{ s.id }}">
+              <td class="date">{{ s.transaction.booked_at.strftime("%d.%m.%Y") }}</td>
+              <td>{{ person(s) }}</td>
+              <td>
+                {{ s.transaction.merchant or "—" }}
+                <span class="hint">
+                  ({{ s.transaction.amount_cents | cents(s.transaction.currency) }})
+                </span>
+              </td>
+              <td>
+                <span class="tag">
+                  {%- if s.mode == "even" -%}50/50
+                  {%- elif s.mode == "full" -%}voll
+                  {%- else -%}übernommen{%- endif -%}
+                </span>
+                {% if s.note %}<span class="hint">{{ s.note }}</span>{% endif %}
+              </td>
+              <td class="amount">{{ signed(s) }}</td>
+              <td class="tight">
+                <button type="button" class="chip" data-settle="{{ s.id }}">
+                  beglichen
+                </button>
+                {% if s.owner_id == user.id %}
+                  <button type="button" class="chip danger" data-delete="{{ s.id }}"
+                          title="Teilung zurücknehmen">×</button>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty">
+      Nichts offen. Buchungen teilst du in der
+      <a href="/buchungen">Buchungsliste</a>.
+    </p>
+  {% endif %}
+
+  {# ----------------------------------------------------------- Erledigt #}
+  {% if settled_shares %}
+    <details style="margin-top:2rem">
+      <summary>Bereits beglichen ({{ settled_shares | length }})</summary>
+      <div class="scroll">
+        <table>
+          <tbody>
+            {% for s in settled_shares %}
+              <tr data-share="{{ s.id }}" class="muted-row">
+                <td class="date">{{ s.transaction.booked_at.strftime("%d.%m.%Y") }}</td>
+                <td>{{ person(s) }}</td>
+                <td>{{ s.transaction.merchant or "—" }}</td>
+                <td class="amount">{{ signed(s) }}</td>
+                <td class="tight">
+                  <button type="button" class="chip" data-unsettle="{{ s.id }}">
+                    doch nicht
+                  </button>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  {% endif %}
+
+  <div id="msg" hidden></div>
+
+  <style>
+    h2 { font-size: 1rem; margin: 2rem 0 .5rem; }
+    .cards { display: flex; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+    .card { border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem;
+            min-width: 12rem; flex: 1; }
+    .card-label { font-size: .78rem; color: var(--muted); text-transform: uppercase;
+                  letter-spacing: .04em; }
+    .card-value { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums;
+                  margin: .2rem 0; }
+    .card-note { font-size: .8rem; color: var(--muted); }
+    .card-note code { letter-spacing: .1em; }
+    .muted-row td { color: var(--muted); }
+    .chip.danger:hover { color: var(--neg); border-color: var(--neg); }
+  </style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  "use strict";
+  const A = window.App;
+  const msg = () => document.getElementById("msg");
+
+  /* Nach jeder Änderung neu laden statt die Zeile im DOM umzubauen: die
+     Salden oben hängen an denselben Daten, und zwei Stellen von Hand
+     konsistent zu halten ist genau die Sorte Arbeit, die irgendwann
+     auseinanderläuft. Die Seite ist klein. */
+  async function act(url, opts, failMessage) {
+    const res = await A.api(url, opts);
+    if (!res.ok) {
+      A.show(msg(), `${failMessage}: ${await A.describeError(res)}`, false);
+      return;
+    }
+    location.reload();
+  }
+
+  document.addEventListener("click", (event) => {
+    const el = event.target.closest("[data-settle], [data-unsettle], [data-delete]");
+    if (!el) return;
+
+    if (el.dataset.settle) {
+      act(`/api/shares/${el.dataset.settle}/settle`, { method: "POST" },
+          "Konnte nicht als beglichen markiert werden");
+    } else if (el.dataset.unsettle) {
+      act(`/api/shares/${el.dataset.unsettle}/settle?settled=false`, { method: "POST" },
+          "Konnte nicht zurückgesetzt werden");
+    } else if (el.dataset.delete) {
+      if (!confirm("Teilung zurücknehmen? Der Posten verschwindet bei beiden.")) return;
+      act(`/api/shares/${el.dataset.delete}`, { method: "DELETE" },
+          "Konnte nicht entfernt werden");
+    }
+  });
+})();
+</script>
+{% endblock %}

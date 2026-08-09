@@ -24,6 +24,7 @@
             <th>Zahlart</th>
             <th>Quelle</th>
             <th class="amount">Betrag</th>
+            <th></th>
           </tr>
         </thead>
         <tbody>
@@ -49,6 +50,20 @@
               <td><span class="tag">{{ t.source }}</span></td>
               <td class="amount {{ 'neg' if t.amount_cents < 0 else 'pos' }}">
                 {{ t.amount_cents | cents(t.currency) }}
+              </td>
+              {# Der Teilen-Knopf sitzt außerhalb der klickbaren Fläche der
+                 Zeile: sonst öffnete jeder Versuch zu teilen erst das
+                 Positionsfenster. Deshalb stoppt das Skript hier die
+                 Ereignisweitergabe. #}
+              <td class="tight">
+                {% if t.id in shared_ids %}
+                  <a class="tag" href="/geteilt" title="Bereits geteilt">geteilt</a>
+                {% else %}
+                  <button type="button" class="chip" data-share="{{ t.id }}"
+                          data-amount="{{ t.amount_cents }}"
+                          data-currency="{{ t.currency }}"
+                          data-merchant="{{ t.merchant or '' }}">teilen</button>
+                {% endif %}
               </td>
             </tr>
           {% endfor %}
@@ -125,6 +140,8 @@
       <div id="detail-body"></div>
       <form method="dialog" class="close"><button>Schließen</button></form>
     </dialog>
+
+    {% include "_teilen_dialog.html" %}
   {% else %}
     <p class="empty">Noch nichts da — <a href="/neu">jetzt etwas erfassen</a>.</p>
   {% endif %}
@@ -149,7 +166,15 @@
   }
 
   for (const row of document.querySelectorAll("tr.clickable")) {
-    row.addEventListener("click", () => open(row));
+    row.addEventListener("click", (ev) => {
+      /* Die Zeile ist anklickbar, die Knöpfe darin sind es auch — und der
+         Zeilen-Handler feuert beim Hochblubbern zuerst. Ohne diese Bremse
+         öffnete „teilen" erst das Positionsfenster und den Teilen-Dialog
+         dahinter. stopPropagation im Knopf-Handler kommt dafür zu spät: der
+         hängt am document und läuft nach diesem hier. */
+      if (ev.target.closest("button, a")) return;
+      open(row);
+    });
     // role="button" verspricht Enter und Leertaste — sonst ist die Liste per
     // Tastatur erreichbar, aber nicht bedienbar.
     row.addEventListener("keydown", (ev) => {

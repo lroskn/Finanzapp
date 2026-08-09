@@ -19,16 +19,16 @@
   <div class="filterbar">
     <div class="seg">
       <a class="{{ 'on' if p.kind == 'month' }}"
-         href="/auswertung?zeitraum=monat">Monat</a>
+         href="/?zeitraum=monat">Monat</a>
       <a class="{{ 'on' if p.kind == 'year' }}"
-         href="/auswertung?zeitraum=jahr">Jahr</a>
+         href="/?zeitraum=jahr">Jahr</a>
     </div>
     <div class="pager">
-      <a href="/auswertung?zeitraum={{ zeitraum }}&amp;p={{ p.prev_key }}"
+      <a href="/?zeitraum={{ zeitraum }}&amp;p={{ p.prev_key }}"
          title="Zeitraum davor" aria-label="Zeitraum davor">‹</a>
       <strong>{{ p.label }}</strong>
       {% if p.next_key %}
-        <a href="/auswertung?zeitraum={{ zeitraum }}&amp;p={{ p.next_key }}"
+        <a href="/?zeitraum={{ zeitraum }}&amp;p={{ p.next_key }}"
            title="Zeitraum danach" aria-label="Zeitraum danach">›</a>
       {% else %}
         {# Der nächste Zeitraum hat noch nicht angefangen. Ein Knopf dorthin
@@ -177,7 +177,7 @@
                behauptet, muss auch sichtbar sein. #}
             {% set he = [(m.expense_cents * plot / peak) | round(1), 2] | max %}
             {% set hi = [(m.income_cents * plot / peak) | round(1), 2] | max %}
-            <a href="/auswertung?zeitraum=monat&amp;p={{ m.key }}">
+            <a href="/?zeitraum=monat&amp;p={{ m.key }}">
               <rect class="hit" x="{{ g }}" y="0" width="75" height="134" />
               {% if m.expense_cents %}
                 <rect class="bar exp" x="{{ g + 8 }}" y="{{ 120 - he }}" width="28"

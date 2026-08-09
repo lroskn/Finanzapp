@@ -99,31 +99,31 @@ class TestBuchungsliste:
         assert res.status_code == 201
         return res.json()
 
-    async def test_kategorie_steht_in_der_liste(self, client: AsyncClient) -> None:
-        await self._buchung(client)
+    async def test_kategorie_steht_in_der_liste(self, web_client: AsyncClient) -> None:
+        await self._buchung(web_client)
 
-        page = await client.get("/")
+        page = await web_client.get("/buchungen")
         assert page.status_code == 200
         assert "Lebensmittel" in page.text
 
-    async def test_die_beiden_ebenen_heissen_verschieden(self, client: AsyncClient) -> None:
+    async def test_die_beiden_ebenen_heissen_verschieden(self, web_client: AsyncClient) -> None:
         """„Kategorie" für die Buchung, „Warengruppe" für die Position.
 
         Der ganze Zweck der zwei Wörter ist, dass niemand die Ebenen
         verwechselt. Eine Spaltenüberschrift, die zurück auf „Kategorie"
         rutscht, hebt das auf, ohne dass ein Test es sonst merken würde.
         """
-        await self._buchung(client)
-        page = (await client.get("/")).text
+        await self._buchung(web_client)
+        page = (await web_client.get("/buchungen")).text
 
         assert "<th>Kategorie</th>" in page          # Buchungsliste
         assert "<th>Warengruppe</th>" in page        # Detail-Fenster
         assert "Oberkategorie" not in page
 
-    async def test_buchung_mit_positionen_ist_anklickbar(self, client: AsyncClient) -> None:
-        created = await self._buchung(client)
+    async def test_buchung_mit_positionen_ist_anklickbar(self, web_client: AsyncClient) -> None:
+        created = await self._buchung(web_client)
 
-        page = (await client.get("/")).text
+        page = (await web_client.get("/buchungen")).text
         assert f'data-detail="detail-{created["id"]}"' in page
         assert f'<template id="detail-{created["id"]}">' in page
         # Die Positionen stehen samt Warengruppe im Fenster, nicht nur die Summe.
@@ -131,28 +131,28 @@ class TestBuchungsliste:
         assert "Käse" in page
         assert "2 Elemente" in page
 
-    async def test_zaehler_wird_im_singular_gebeugt(self, client: AsyncClient) -> None:
+    async def test_zaehler_wird_im_singular_gebeugt(self, web_client: AsyncClient) -> None:
         """„1 Elemente" ist der Klassiker, den niemand beim Bauen bemerkt."""
         await self._buchung(
-            client,
+            web_client,
             amount_cents=-300,
             line_items=[{"name": "MUESLI", "total_cents": -300}],
         )
-        page = (await client.get("/")).text
+        page = (await web_client.get("/buchungen")).text
         assert "1 Element<" in page
         assert "1 Elemente" not in page
 
-    async def test_buchung_ohne_positionen_bleibt_stumm(self, client: AsyncClient) -> None:
+    async def test_buchung_ohne_positionen_bleibt_stumm(self, web_client: AsyncClient) -> None:
         """Ein Klick, der ein leeres Fenster öffnet, ärgert mehr als eine tote Zeile."""
-        created = await self._buchung(client, line_items=[], amount_cents=-500)
+        created = await self._buchung(web_client, line_items=[], amount_cents=-500)
 
-        page = (await client.get("/")).text
+        page = (await web_client.get("/buchungen")).text
         assert f'data-detail="detail-{created["id"]}"' not in page
         assert f'<template id="detail-{created["id"]}">' not in page
 
-    async def test_liste_verraet_den_token_nicht(self, client: AsyncClient) -> None:
+    async def test_liste_verraet_den_token_nicht(self, web_client: AsyncClient) -> None:
         """Die Positionen kommen serverseitig mit — der Token bleibt trotzdem draußen."""
         from tests.conftest import API_TOKEN
 
-        await self._buchung(client)
-        assert API_TOKEN not in (await client.get("/")).text
+        await self._buchung(web_client)
+        assert API_TOKEN not in (await web_client.get("/buchungen")).text

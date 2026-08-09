@@ -1,0 +1,131 @@
+"""Geteilte Kosten: wer schuldet wem wie viel, wegen welcher Buchung.
+
+Eine Buchung gehört immer genau einer Person und zählt vollständig in deren
+Auswertung. Das Teilen ändert daran nichts — es legt **daneben** einen
+Schuldposten an. Der Grund ist der gleiche wie bei ``line_items.category``:
+eine erfasste Buchung ist ein abgeschlossener Datensatz, und was jemand
+später mit jemandem ausmacht, darf die eigene Ausgabenhistorie nicht
+rückwirkend umschreiben.
+
+Der Betrag steht **in Cent und vorzeichenbehaftet**, aus Sicht des
+Buchungsbesitzers:
+
+* positiv — der Gegenpart schuldet dem Besitzer (er hat ausgelegt)
+* negativ — der Besitzer schuldet dem Gegenpart (der andere hat ausgelegt)
+
+Gespeichert wird der Betrag, nicht die Regel. ``mode`` hält nur fest, welcher
+Knopf gedrückt wurde, damit die Oberfläche „50/50" schreiben kann statt
+„12,34 EUR". Eine spätere Aufteilung 30/70 ist damit reine Oberfläche und
+braucht keine Migration.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base, TimestampMixin
+from app.db.uuid7 import uuid7
+
+if TYPE_CHECKING:
+    from app.models.transaction import Transaction
+    from app.models.user import User
+
+# Welcher Knopf gedrückt wurde. Reine Anzeigeinformation.
+MODE_EVEN = "even"  # 50/50 — der Gegenpart schuldet die Hälfte
+MODE_FULL = "full"  # der Gegenpart schuldet alles
+MODE_REVERSE = "reverse"  # umgekehrt: der Besitzer schuldet dem Gegenpart alles
+
+MODES: frozenset[str] = frozenset({MODE_EVEN, MODE_FULL, MODE_REVERSE})
+
+
+class ExpenseShare(TimestampMixin, Base):
+    __tablename__ = "expense_shares"
+    __table_args__ = (
+        # Eine Buchung wird mit einer Person höchstens einmal geteilt. Ein
+        # zweiter Anteil wäre keine Korrektur, sondern eine stille Verdopplung
+        # der Schuld.
+        UniqueConstraint("transaction_id", "counterpart_id", name="uq_expense_shares_tx_cp"),
+        # Mit sich selbst teilen ergibt einen Saldo von null gegen sich selbst
+        # und zwei Zeilen in jeder Liste.
+        CheckConstraint("owner_id <> counterpart_id", name="owner_ne_counterpart"),
+        # Ein Anteil über 0 Cent ist keine Abmachung, sondern Rauschen in der
+        # Saldenliste.
+        CheckConstraint("amount_cents <> 0", name="amount_not_zero"),
+        # Der Saldo-Blick geht immer über ein Paar von Personen.
+        Index("ix_expense_shares_owner_counterpart", "owner_id", "counterpart_id"),
+        Index("ix_expense_shares_counterpart_owner", "counterpart_id", "owner_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid7)
+
+    transaction_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("transactions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    # Spiegelt ``transactions.user_id``. Redundant, aber die Saldenabfrage
+    # läuft damit über einen Index statt über einen Join, und der Wert kann
+    # nicht auseinanderlaufen: es gibt keinen Weg, den Besitzer einer Buchung
+    # nachträglich zu ändern (es gibt überhaupt kein PATCH auf Buchungen).
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    counterpart_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+
+    # Vorzeichenbehaftet aus Sicht des Besitzers — siehe Modulkopf.
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    mode: Mapped[str] = mapped_column(Text, nullable=False)
+
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Gesetzt, sobald einer von beiden den Posten als beglichen markiert.
+    # Wer das war, steht in settled_by — sonst ist hinterher nicht klar, ob
+    # der Schuldner gezahlt oder der Gläubiger verzichtet hat.
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    settled_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    transaction: Mapped["Transaction"] = relationship(
+        back_populates="shares", lazy="selectin"
+    )
+    owner: Mapped["User"] = relationship(foreign_keys=[owner_id], lazy="selectin")
+    counterpart: Mapped["User"] = relationship(foreign_keys=[counterpart_id], lazy="selectin")
+
+    @property
+    def is_settled(self) -> bool:
+        return self.settled_at is not None
+
+    def signed_for(self, user_id: uuid.UUID) -> int:
+        """Der Betrag aus Sicht von ``user_id``: positiv = bekommt Geld.
+
+        Der gespeicherte Wert steht aus Sicht des Besitzers. Für den Gegenpart
+        dreht sich das Vorzeichen — und genau diese Drehung an einer einzigen
+        Stelle zu haben, ist der Punkt dieser Methode.
+        """
+        if user_id == self.owner_id:
+            return self.amount_cents
+        if user_id == self.counterpart_id:
+            return -self.amount_cents
+        raise ValueError(f"{user_id} ist an diesem Anteil nicht beteiligt")
+
+    def __repr__(self) -> str:  # pragma: no cover - Debug-Hilfe
+        return f"<ExpenseShare {self.id} {self.amount_cents}c {self.mode}>"

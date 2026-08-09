@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.line_item import LineItem
 from app.models.transaction import SOURCE_MANUAL, Transaction
 from app.services import reporting
+from tests.conftest import owner_id
 
 NOW = datetime(2026, 7, 15, 12, 0, tzinfo=timezone.utc)
 
@@ -32,6 +33,7 @@ async def _book(
 ) -> Transaction:
     """Eine Buchung direkt in die DB. ``items`` sind (Warengruppe, Cent)."""
     transaction = Transaction(
+        user_id=await owner_id(session),
         booked_at=at,
         merchant=merchant,
         amount_cents=cents,
@@ -49,7 +51,7 @@ async def _book(
 
 
 async def _report(session: AsyncSession, kind: str = "month", key: str = "2026-07"):
-    return await reporting.build_report(session, kind=kind, key=key)
+    return await reporting.build_report(session, await owner_id(session), kind=kind, key=key)
 
 
 # --------------------------------------------------------------------------- #
@@ -347,21 +349,32 @@ async def test_jahresansicht_zeigt_die_zwoelf_monate_des_jahres(
 # --------------------------------------------------------------------------- #
 
 
-async def test_seite_ist_offen_und_rendert(client: AsyncClient, session: AsyncSession) -> None:
+async def test_seite_rendert_mit_sitzung(web_client: AsyncClient, session: AsyncSession) -> None:
     await _book(session, at=NOW, cents=-1234, items=[("Käse", -1234)])
 
-    response = await client.get("/auswertung?zeitraum=monat&p=2026-07")
+    response = await web_client.get("/?zeitraum=monat&p=2026-07")
 
-    assert response.status_code == 200  # offen wie / — kein Token
+    assert response.status_code == 200
     assert "Auswertung" in response.text
     assert "12,34 EUR" in response.text
 
 
-async def test_seite_haelt_leere_datenbank_aus(client: AsyncClient) -> None:
-    response = await client.get("/auswertung")
+async def test_seite_haelt_leere_datenbank_aus(web_client: AsyncClient) -> None:
+    response = await web_client.get("/")
     assert response.status_code == 200
 
 
-async def test_seite_haelt_muell_in_den_parametern_aus(client: AsyncClient) -> None:
-    response = await client.get("/auswertung?zeitraum=quatsch&p=nochmehrquatsch")
+async def test_seite_haelt_muell_in_den_parametern_aus(web_client: AsyncClient) -> None:
+    response = await web_client.get("/?zeitraum=quatsch&p=nochmehrquatsch")
     assert response.status_code == 200
+
+
+async def test_alte_adresse_leitet_mit_parametern_um(client: AsyncClient) -> None:
+    """Ein Lesezeichen auf ``/auswertung`` darf den Zeitraum nicht verlieren."""
+    response = await client.get("/auswertung?zeitraum=jahr&p=2026", follow_redirects=False)
+
+    assert response.status_code == 307
+    assert response.headers["location"] == "/?zeitraum=jahr&p=2026"
+
+    ohne_parameter = await client.get("/auswertung", follow_redirects=False)
+    assert ohne_parameter.headers["location"] == "/"

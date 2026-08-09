@@ -1,0 +1,166 @@
+{# Teilen-Dialog. Wird von den Seiten eingebunden, die eine Buchung zum Teilen
+   anbieten, und von App.Teilen (unten) geöffnet.
+
+   Zwei Dinge, die hier bewusst so sind:
+
+   * **Keine Benutzerliste.** Das Feld nimmt eine Benutzer-ID entgegen, die man
+     vom Gegenüber bekommen hat. Die Chips darunter sind kein Verzeichnis,
+     sondern nur Personen, mit denen schon einmal geteilt wurde — genau so
+     liefert sie der Server (`shares.recent_counterparts`).
+   * **Der Betrag wird angezeigt, bevor gespeichert wird.** Wer „50/50" wählt,
+     soll die zehn Euro sehen, um die es geht, und nicht erst hinterher auf
+     der Geteilt-Seite. Gerechnet wird dafür in JS — gespeichert wird aber der
+     Wert, den der Server aus demselben Modus errechnet. Die Anzeige ist eine
+     Vorschau, keine Quelle.
+#}
+<dialog id="teilen" aria-label="Buchung teilen">
+  <h2>Buchung teilen</h2>
+  <p class="sub" id="teilen-context">—</p>
+
+  <label>
+    Benutzer-ID der anderen Person
+    <input id="teilen-id" maxlength="16" autocapitalize="characters"
+           autocorrect="off" spellcheck="false" placeholder="z. B. K7M2Q"
+           style="letter-spacing:.12em; text-transform:uppercase">
+  </label>
+
+  {% if recent_counterparts %}
+    <div class="chips" id="teilen-recent">
+      <span class="hint" style="align-self:center">Zuletzt:</span>
+      {% for c in recent_counterparts %}
+        <button type="button" class="chip" data-pick="{{ c.public_id }}">
+          {{ c.label }}
+        </button>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <div class="seg" style="margin-top:1rem">
+    <button type="button" data-mode="even" aria-pressed="true">50/50</button>
+    <button type="button" data-mode="full" aria-pressed="false">Voll erstatten</button>
+    <button type="button" data-mode="reverse" aria-pressed="false">Ich schulde</button>
+  </div>
+  <p class="hint" id="teilen-preview">—</p>
+
+  <label>
+    Notiz <span class="hint">(freiwillig)</span>
+    <input id="teilen-note" maxlength="200">
+  </label>
+
+  <div class="row" style="margin-top:1rem">
+    <button type="button" id="teilen-submit">Teilen</button>
+    <button type="button" class="chip" id="teilen-cancel"
+            style="flex:0 0 auto; padding:.7rem 1rem">Abbrechen</button>
+  </div>
+
+  <div id="teilen-msg" hidden></div>
+</dialog>
+
+<script>
+(() => {
+  "use strict";
+  const A = window.App;
+  const dialog = document.getElementById("teilen");
+  if (!dialog) return;
+
+  const $ = (id) => document.getElementById(id);
+  let current = null;   // { id, amount, currency, merchant }
+  let mode = "even";
+
+  /* Spiegelt app/services/shares.py:amount_for_mode(). Reine Vorschau — was
+     gespeichert wird, rechnet der Server aus demselben Modus noch einmal
+     selbst. Deshalb ist eine kleine Abweichung hier harmlos; die halbe
+     Cent-Rundung folgt trotzdem derselben Regel (kaufmännisch, zulasten des
+     Besitzers). */
+  function previewCents() {
+    const magnitude = -current.amount;
+    if (mode === "full") return magnitude;
+    if (mode === "reverse") return -magnitude;
+    return Math.sign(magnitude) * Math.round(Math.abs(magnitude) / 2);
+  }
+
+  function renderPreview() {
+    const cents = previewCents();
+    const who = $("teilen-id").value.trim().toUpperCase() || "die andere Person";
+    $("teilen-preview").textContent = cents >= 0
+      ? `${who} schuldet dir dann ${A.formatCents(cents, current.currency)}.`
+      : `Du schuldest ${who} dann ${A.formatCents(-cents, current.currency)}.`;
+  }
+
+  function open(button) {
+    current = {
+      id: button.dataset.share,
+      amount: Number(button.dataset.amount),
+      currency: button.dataset.currency || "EUR",
+      merchant: button.dataset.merchant || "",
+    };
+    mode = "even";
+    for (const b of dialog.querySelectorAll("[data-mode]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.mode === "even"));
+    }
+    $("teilen-context").textContent =
+      `${current.merchant || "Buchung"} · ${A.formatCents(current.amount, current.currency)}`;
+    $("teilen-id").value = "";
+    $("teilen-note").value = "";
+    $("teilen-msg").hidden = true;
+    renderPreview();
+    dialog.showModal();
+    $("teilen-id").focus();
+  }
+
+  document.addEventListener("click", (event) => {
+    const trigger = event.target.closest("[data-share]");
+    if (trigger) {
+      // Sonst öffnet der Klick zusätzlich das Positionsfenster der Zeile.
+      event.stopPropagation();
+      event.preventDefault();
+      open(trigger);
+    }
+  });
+
+  dialog.querySelectorAll("[data-mode]").forEach((b) => {
+    b.addEventListener("click", () => {
+      mode = b.dataset.mode;
+      for (const other of dialog.querySelectorAll("[data-mode]")) {
+        other.setAttribute("aria-pressed", String(other === b));
+      }
+      renderPreview();
+    });
+  });
+
+  dialog.querySelectorAll("[data-pick]").forEach((b) => {
+    b.addEventListener("click", () => {
+      $("teilen-id").value = b.dataset.pick;
+      renderPreview();
+    });
+  });
+
+  $("teilen-id").addEventListener("input", renderPreview);
+  $("teilen-cancel").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (ev) => { if (ev.target === dialog) dialog.close(); });
+
+  $("teilen-submit").addEventListener("click", async () => {
+    const publicId = $("teilen-id").value.trim();
+    if (!publicId) {
+      A.show($("teilen-msg"), "Bitte die Benutzer-ID der anderen Person eintragen.", false);
+      return;
+    }
+
+    const res = await A.api(`/api/expenses/${current.id}/share`, {
+      method: "POST",
+      json: {
+        counterpart_public_id: publicId,
+        mode,
+        note: $("teilen-note").value.trim() || null,
+      },
+    });
+
+    if (!res.ok) {
+      A.show($("teilen-msg"), await A.describeError(res), false);
+      return;
+    }
+    dialog.close();
+    location.reload();
+  });
+})();
+</script>
