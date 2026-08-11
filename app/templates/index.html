@@ -1,68 +1,90 @@
 {% extends "base.html" %}
 
-{% block title %}Letzte Buchungen{% endblock %}
+{% block title %}{{ t('transactions.title') }}{% endblock %}
 
 {% block content %}
-  <h1>Letzte Buchungen</h1>
+  <h1>{{ t('transactions.title') }}</h1>
   <p class="sub">
-    {% if transactions %}
-      Die {{ transactions|length }} neuesten Einträge, nach Buchungsdatum sortiert.
-      Zeilen mit Elementen lassen sich anklicken.
+    {% if rows %}
+      {{ t('transactions.subtitle', count=rows|length) }}
     {% else %}
-      Noch nichts erfasst.
+      {{ t('transactions.subtitle_empty') }}
     {% endif %}
   </p>
 
-  {% if transactions %}
+  {% if rows %}
     <div class="scroll">
       <table>
         <thead>
           <tr>
-            <th>Datum</th>
-            <th>Händler</th>
-            <th>Kategorie</th>
-            <th>Zahlart</th>
-            <th>Quelle</th>
-            <th class="amount">Betrag</th>
+            <th>{{ t('common.date') }}</th>
+            <th>{{ t('common.merchant') }}</th>
+            <th>{{ t('common.category') }}</th>
+            <th>{{ t('common.payment_method') }}</th>
+            <th>{{ t('common.source') }}</th>
+            <th class="amount">{{ t('common.amount') }}</th>
             <th></th>
           </tr>
         </thead>
         <tbody>
-          {% for t in transactions %}
-            {# Nur Buchungen mit Positionen sind anklickbar — ein Fenster, das
+          {% for row in rows %}
+            {# Nur Zeilen mit Elementen sind anklickbar — ein Fenster, das
                nichts zeigt, ärgert mehr als eine stumme Zeile. #}
-            <tr {% if t.line_items %}
+            <tr {% if row.items %}
                   class="clickable" tabindex="0" role="button"
-                  aria-haspopup="dialog" data-detail="detail-{{ t.id }}"
-                  title="Elemente anzeigen"
+                  aria-haspopup="dialog" data-detail="detail-{{ row.id }}"
+                  title="{{ t('transactions.show_items') }}"
                 {% endif %}>
               {# booked_at ist UTC; Anzeige ist Sache des Templates, nicht der Datenschicht. #}
-              <td class="date">{{ t.booked_at.strftime("%d.%m.%Y %H:%M") }}</td>
+              <td class="date">{{ row.transaction.booked_at | zeitpunkt }}</td>
               <td>
-                {{ t.merchant or "—" }}
-                {% if t.line_items %}
-                  {% set anzahl = t.line_items|length %}
-                  <span class="tag count">{{ anzahl }} Element{{ "" if anzahl == 1 else "e" }}</span>
+                {{ row.transaction.merchant or "—" }}
+                {% if row.items %}
+                  <span class="tag count">{{ t('items.count', count=row.items|length) }}</span>
                 {% endif %}
               </td>
-              <td>{{ t.category or "—" }}</td>
-              <td>{{ t.payment_method or "—" }}</td>
-              <td><span class="tag">{{ t.source }}</span></td>
-              <td class="amount {{ 'neg' if t.amount_cents < 0 else 'pos' }}">
-                {{ t.amount_cents | cents(t.currency) }}
+              <td>{{ row.transaction.category or "—" }}</td>
+              {# Die Zahlart gehört zur Buchung des anderen. Sie steht nicht in
+                 dem, was ein Anteil aussagt (Händler, Betrag, Datum,
+                 Kategorie), also steht sie hier auch nicht. #}
+              <td>{{ (row.transaction.payment_method or "—") if row.is_own else "—" }}</td>
+              <td>
+                {% if row.is_own %}
+                  <span class="tag">{{ row.transaction.source }}</span>
+                {% else %}
+                  <span class="tag shared">{{ t('transactions.source_shared') }}</span>
+                {% endif %}
+              </td>
+              <td class="amount {{ 'neg' if row.amount_cents < 0 else 'pos' }}">
+                {{ row.amount_cents | cents(row.transaction.currency) }}
+                {# Sobald geteilt wurde, sind das zwei verschiedene Zahlen, und
+                   ohne die zweite fragt man sich jedes Mal, wo der Rest ist. #}
+                {% if row.is_split %}
+                  <span class="hint of">
+                    {{ t('transactions.of_amount',
+                          amount=row.gross_cents | cents(row.transaction.currency)) }}
+                  </span>
+                {% endif %}
               </td>
               {# Der Teilen-Knopf sitzt außerhalb der klickbaren Fläche der
                  Zeile: sonst öffnete jeder Versuch zu teilen erst das
-                 Positionsfenster. Deshalb stoppt das Skript hier die
+                 Elementfenster. Deshalb stoppt das Skript hier die
                  Ereignisweitergabe. #}
               <td class="tight">
-                {% if t.id in shared_ids %}
-                  <a class="tag" href="/geteilt" title="Bereits geteilt">geteilt</a>
+                {% if row.is_own %}
+                  {% if row.outgoing %}
+                    <a class="tag" href="/geteilt"
+                       title="{{ t('transactions.shared_title') }}">{{ t('transactions.shared') }}</a>
+                  {% endif %}
+                  <button type="button" class="chip" data-share="{{ row.transaction.id }}"
+                          data-amount="{{ row.gross_cents }}"
+                          data-currency="{{ row.transaction.currency }}"
+                          data-merchant="{{ row.transaction.merchant or '' }}">{{ t('transactions.share') }}</button>
                 {% else %}
-                  <button type="button" class="chip" data-share="{{ t.id }}"
-                          data-amount="{{ t.amount_cents }}"
-                          data-currency="{{ t.currency }}"
-                          data-merchant="{{ t.merchant or '' }}">teilen</button>
+                  <a class="tag" href="/geteilt"
+                     title="{{ t('transactions.shared_title') }}">
+                    {{ t('transactions.from_person', name=row.incoming.owner.label) }}
+                  </a>
                 {% endif %}
               </td>
             </tr>
@@ -71,82 +93,146 @@
       </table>
     </div>
 
-    {# Inhalt des Detail-Fensters, serverseitig gerendert und pro Buchung in ein
+    {# Inhalt des Detail-Fensters, serverseitig gerendert und pro Zeile in ein
        <template> gelegt. Kein zweiter Lesepfad und kein Token nötig: die Seite
-       hat die Positionen ohnehin schon (LineItem hängt per selectin an der
-       Buchung), und Formatierung von Geld und Datum bleibt damit dort, wo sie
-       laut Konvention hingehört — im Template. #}
-    {% for t in transactions %}
-      {% if t.line_items %}
-        <template id="detail-{{ t.id }}">
-          <h2>{{ t.merchant or "Buchung" }}</h2>
+       hat die Elemente ohnehin schon, und Formatierung von Geld und Datum
+       bleibt damit dort, wo sie laut Konvention hingehört — im Template. #}
+    {% for row in rows %}
+      {% if row.items %}
+        <template id="detail-{{ row.id }}">
+          <h2>{{ row.transaction.merchant or t('transactions.booking') }}</h2>
           <p class="sub">
-            {{ t.booked_at.strftime("%d.%m.%Y %H:%M") }} UTC ·
-            {{ t.category or "ohne Kategorie" }} ·
-            {{ t.payment_method or "—" }} ·
-            <span class="tag">{{ t.source }}</span>
+            {{ row.transaction.booked_at | zeitpunkt }} UTC ·
+            {{ row.transaction.category or t('report.no_category') }} ·
+            {% if row.is_own %}
+              {{ row.transaction.payment_method or "—" }} ·
+              <span class="tag">{{ row.transaction.source }}</span>
+            {% else %}
+              <span class="tag shared">
+                {{ t('transactions.from_person', name=row.incoming.owner.label) }}
+              </span>
+            {% endif %}
           </p>
 
           <div class="scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Bezeichnung vom Beleg</th>
-                  <th>Warengruppe</th>
-                  <th class="amount">Menge</th>
-                  <th class="amount">Einzel</th>
-                  <th class="amount">Summe</th>
+                  <th>{{ t('common.receipt_name') }}</th>
+                  <th>{{ t('common.group') }}</th>
+                  <th class="amount">{{ t('common.qty') }}</th>
+                  <th class="amount">{{ t('common.unit') }}</th>
+                  <th class="amount">{{ t('common.total') }}</th>
+                  {# Die zweite Betragsspalte steht nur da, wo sie etwas anderes
+                     sagt als die erste. Auf einer ungeteilten Buchung wäre sie
+                     eine Spalte mit denselben Zahlen. #}
+                  {% if row.is_split %}
+                    <th class="amount">{{ t('transactions.my_part') }}</th>
+                  {% endif %}
                 </tr>
               </thead>
               <tbody>
-                {% for item in t.line_items %}
+                {% for item in row.items %}
                   <tr>
                     <td>{{ item.name or "—" }}</td>
                     <td>{{ item.category or "—" }}</td>
                     <td class="amount">{{ item.qty | qty }}</td>
                     <td class="amount">
                       {% if item.unit_price_cents is not none %}
-                        {{ item.unit_price_cents | cents(t.currency) }}
+                        {{ item.unit_price_cents | cents(row.transaction.currency) }}
                       {% else %}—{% endif %}
                     </td>
-                    <td class="amount {{ 'neg' if (item.total_cents or 0) < 0 else 'pos' }}">
-                      {% if item.total_cents is not none %}
-                        {{ item.total_cents | cents(t.currency) }}
+                    <td class="amount {{ 'neg' if (item.gross_cents or 0) < 0 else 'pos' }}">
+                      {% if item.gross_cents is not none %}
+                        {{ item.gross_cents | cents(row.transaction.currency) }}
                       {% else %}—{% endif %}
                     </td>
+                    {% if row.is_split %}
+                      <td class="amount {{ 'neg' if item.mine_cents < 0 else 'pos' }}">
+                        {{ item.mine_cents | cents(row.transaction.currency) }}
+                      </td>
+                    {% endif %}
                   </tr>
                 {% endfor %}
               </tbody>
               <tfoot>
-                {# Die Summenklammer beim Buchen erzwingt, dass das hier mit dem
-                   Belegbetrag übereinstimmt — deshalb steht der Betrag der
-                   Buchung da und keine zweite, nachgerechnete Zahl. #}
+                {# Links der Betrag der Buchung, rechts der eigene Anteil. Die
+                   Summenklammer beim Buchen erzwingt, dass die Elemente auf den
+                   Buchungsbetrag aufgehen — deshalb steht hier der gespeicherte
+                   Betrag und keine zweite, nachgerechnete Zahl. #}
                 <tr>
-                  <th colspan="4">Belegsumme</th>
-                  <td class="amount {{ 'neg' if t.amount_cents < 0 else 'pos' }}">
-                    {{ t.amount_cents | cents(t.currency) }}
+                  <th colspan="4">{{ t('common.receipt_total') }}</th>
+                  <td class="amount {{ 'neg' if row.gross_cents < 0 else 'pos' }}">
+                    {{ row.gross_cents | cents(row.transaction.currency) }}
                   </td>
+                  {% if row.is_split %}
+                    <td class="amount {{ 'neg' if row.amount_cents < 0 else 'pos' }}">
+                      {{ row.amount_cents | cents(row.transaction.currency) }}
+                    </td>
+                  {% endif %}
                 </tr>
               </tfoot>
             </table>
           </div>
 
-          {% if t.note %}<p class="hint">{{ t.note }}</p>{% endif %}
+          {% if row.is_own and row.outgoing %}
+            <p class="hint">
+              {% for share in row.outgoing %}
+                {{ t('transactions.shared_with',
+                      name=share.counterpart.label,
+                      amount=share.amount_cents | cents(row.transaction.currency)) }}
+                {%- if not loop.last %} · {% endif %}
+              {% endfor %}
+            </p>
+          {% endif %}
+          {% if row.transaction.note and row.is_own %}
+            <p class="hint">{{ row.transaction.note }}</p>
+          {% endif %}
         </template>
       {% endif %}
     {% endfor %}
 
-    <dialog id="detail" aria-label="Elemente der Buchung">
+    {# Die Elementauswahl des Teilen-Dialogs, ebenfalls serverseitig gerendert:
+       die Beträge daneben sind Geld und werden im Template formatiert. Für die
+       Vorschau rechnet der Dialog mit data-total weiter. #}
+    {% for row in rows %}
+      {% if row.shareable %}
+        <template id="share-items-{{ row.transaction.id }}">
+          {% for item in row.shareable %}
+            <label class="pick">
+              <input type="checkbox" data-item="{{ item.id }}"
+                     data-total="{{ item.total_cents }}" checked>
+              <span class="pick-name">{{ item.name or t('transactions.booking') }}</span>
+              <span class="pick-amount">
+                {{ item.total_cents | cents(row.transaction.currency) }}
+              </span>
+            </label>
+          {% endfor %}
+        </template>
+      {% endif %}
+    {% endfor %}
+
+    <dialog id="detail" aria-label="{{ t('transactions.dialog_label') }}">
       <div id="detail-body"></div>
-      <form method="dialog" class="close"><button>Schließen</button></form>
+      <form method="dialog" class="close"><button>{{ t('common.close') }}</button></form>
     </dialog>
 
     {% include "_teilen_dialog.html" %}
   {% else %}
-    <p class="empty">Noch nichts da — <a href="/neu">jetzt etwas erfassen</a>.</p>
+    <p class="empty">
+      {{ t('transactions.empty') }} <a href="/neu">{{ t('transactions.empty_link') }}</a>.
+    </p>
   {% endif %}
 
-  <footer>Zeiten in UTC · Beträge in Cent gespeichert</footer>
+  <style>
+    /* Neutral markiert, nicht bunt: Rot und Grün gehören in dieser App den
+       Beträgen, und eine dritte Signalfarbe für „geteilt" nähme ihnen genau
+       die Eindeutigkeit, für die sie da sind. */
+    .tag.shared { border-color: var(--muted); color: var(--fg); }
+    .hint.of { display: block; font-size: .74rem; }
+  </style>
+
+  <footer>{{ t('common.footer_utc') }} · {{ t('common.footer_cents') }}</footer>
 {% endblock %}
 
 {% block scripts %}
@@ -169,7 +255,7 @@
     row.addEventListener("click", (ev) => {
       /* Die Zeile ist anklickbar, die Knöpfe darin sind es auch — und der
          Zeilen-Handler feuert beim Hochblubbern zuerst. Ohne diese Bremse
-         öffnete „teilen" erst das Positionsfenster und den Teilen-Dialog
+         öffnete „teilen" erst das Elementfenster und den Teilen-Dialog
          dahinter. stopPropagation im Knopf-Handler kommt dafür zu spät: der
          hängt am document und läuft nach diesem hier. */
       if (ev.target.closest("button, a")) return;

@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import i18n
 from app.db.base import utcnow
 from app.models.attachment import OCR_DONE, Attachment
 from app.models.transaction import SOURCE_RECEIPT, STATUS_CONFIRMED, Transaction
@@ -30,14 +31,27 @@ log = logging.getLogger(__name__)
 
 
 class SumMismatch(ValueError):
-    """Die Positionen summieren sich nicht auf den Belegbetrag."""
+    """Die Positionen summieren sich nicht auf den Belegbetrag.
+
+    Trägt die Zahlen als Attribute und den Satz nur als abgeleitete Fassung:
+    der Router kennt die Sprache des Aufrufers, dieser Service nicht.
+    ``str(exc)`` bleibt deutsch — das ist die Fassung fürs Log.
+    """
+
+    KEY = "error.sum_mismatch"
 
     def __init__(self, expected: int, actual: int) -> None:
         self.expected = expected
         self.actual = actual
-        super().__init__(
-            f"Positionen ergeben {actual} Cent, der Beleg lautet über {expected} Cent "
-            f"(Differenz {actual - expected})"
+        super().__init__(self.localized(i18n.DEFAULT_LANGUAGE))
+
+    def localized(self, lang: str) -> str:
+        return i18n.t(
+            self.KEY,
+            lang,
+            actual=self.actual,
+            expected=self.expected,
+            difference=self.actual - self.expected,
         )
 
 

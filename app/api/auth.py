@@ -14,6 +14,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 
+from app import i18n
 from app.api.deps import CurrentUser, SessionDep
 from app.schemas.auth import LoginRequest, LoginResponse
 from app.services import sessions as session_service
@@ -48,6 +49,7 @@ def set_session_cookie(response: Response, raw: str) -> None:
 
 @router.post("/auth/login", response_model=LoginResponse, summary="Anmelden")
 async def login(
+    request: Request,
     payload: LoginRequest,
     session: SessionDep,
     response: Response,
@@ -58,9 +60,14 @@ async def login(
         # Kein Hinweis darauf, ob der Name existiert. Bei drei Konten im
         # Haushalt ist das kaum Schutz, kostet aber auch nichts.
         log.info("Fehlgeschlagene Anmeldung für %r", payload.handle[:64])
+        # Noch kein Benutzer, also auch kein users.language: hier entscheidet
+        # ausnahmsweise der Accept-Language-Header. Dieselbe Ausnahme wie bei
+        # der 401 in app/api/deps.py und aus demselben Grund.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Anmeldename oder Passwort falsch",
+            detail=i18n.t(
+                "error.login_failed", i18n.negotiate(request.headers.get("accept-language"))
+            ),
         )
 
     raw = await session_service.create(session, user, user_agent=user_agent)

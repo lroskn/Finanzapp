@@ -13,12 +13,22 @@ Eigenschaften sind der Kern und sollten beim Ändern nicht verlorengehen:
 * **Beide Seiten dürfen ausgleichen.** Wer bezahlt hat, weiß es zuerst; wer
   Geld bekommen hat, auch. Ein einseitiges Recht hieße, dass einer von beiden
   auf den anderen warten muss, um eine erledigte Zeile loszuwerden.
+* **Der Anteil wird auf die Elemente verteilt**, sobald welche da sind — auch
+  wenn die ganze Buchung gemeint war. Was das soll, steht am Modell
+  ``ExpenseShareItem``; kurz: sonst geht die Warengruppen-Aufschlüsselung der
+  Auswertung nicht mehr auf die Segmentsumme auf.
+
+Was ein Anteil für die **Zahlen beider Seiten** bedeutet, steht nicht hier,
+sondern in ``app/services/ledger.py``: die Buchung bleibt unverändert beim
+Ersteller, und wer sie in seiner Liste und seiner Auswertung mit welchem
+Betrag sieht, rechnet der Ledger aus.
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -27,8 +37,17 @@ from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import i18n
 from app.db.base import utcnow
-from app.models.share import MODE_EVEN, MODE_FULL, MODE_REVERSE, MODES, ExpenseShare
+from app.models.line_item import LineItem
+from app.models.share import (
+    MODE_EVEN,
+    MODE_FULL,
+    MODE_REVERSE,
+    MODES,
+    ExpenseShare,
+    ExpenseShareItem,
+)
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.money import round_half_up
@@ -37,7 +56,22 @@ log = logging.getLogger(__name__)
 
 
 class ShareError(ValueError):
-    """Fachlicher Fehler beim Teilen — wird vom Router zu 4xx."""
+    """Fachlicher Fehler beim Teilen — wird vom Router zu 4xx.
+
+    Trägt einen Katalogschlüssel statt eines fertigen Satzes: der Router kennt
+    den angemeldeten Benutzer und damit dessen Sprache, dieser Service nicht.
+    ``str(exc)`` bleibt trotzdem lesbar — es rendert die deutsche Fassung, und
+    genau die will man im Log haben, unabhängig davon, wer gerade angemeldet
+    war.
+    """
+
+    def __init__(self, key: str, **params: object) -> None:
+        self.key = key
+        self.params = params
+        super().__init__(i18n.t(key, i18n.DEFAULT_LANGUAGE, **params))
+
+    def localized(self, lang: str) -> str:
+        return i18n.t(self.key, lang, **self.params)
 
 
 def amount_for_mode(mode: str, transaction_amount_cents: int) -> int:
@@ -52,7 +86,7 @@ def amount_for_mode(mode: str, transaction_amount_cents: int) -> int:
     Erstattung für zwei kassiert hat, schuldet die Hälfte weiter.
     """
     if mode not in MODES:
-        raise ShareError(f"Unbekannter Modus {mode!r}, erlaubt sind {sorted(MODES)}")
+        raise ShareError("error.share_mode_allowed", mode=repr(mode), allowed=sorted(MODES))
 
     magnitude = -transaction_amount_cents  # Ausgabe → positiv
 
@@ -67,6 +101,53 @@ def amount_for_mode(mode: str, transaction_amount_cents: int) -> int:
     return -magnitude
 
 
+def distribute(total: int, weights: Sequence[int]) -> list[int]:
+    """Verteilt ``total`` Cent auf Gewichte, ohne dass ein Cent verlorengeht.
+
+    Größte-Reste-Verfahren: erst ganzzahlig anteilig, dann bekommen die
+    Positionen mit dem größten Rest je einen Cent obendrauf. Die Summe der
+    Rückgabe ist **exakt** ``total`` — das ist der ganze Zweck. Anteil und
+    Aufschlüsselung dürfen nicht auseinanderlaufen, sonst zeigt die Auswertung
+    eine andere Zahl als der Saldo.
+
+    Gerechnet wird über den Betrag und das Vorzeichen getrennt: bei negativen
+    Zahlen läuft Ganzzahldivision in Python Richtung minus unendlich, und der
+    Rest wäre dann nicht mehr das, was hier verteilt werden soll.
+    """
+    if not weights:
+        return []
+
+    sign = -1 if total < 0 else 1
+    magnitude = abs(total)
+    base = sum(weights)
+    if base <= 0:
+        # Nur Nullgewichte. Anteilig gibt es da nichts, aber die Summe muss
+        # stimmen — also alles auf die erste Zeile.
+        return [total, *([0] * (len(weights) - 1))]
+
+    floors = [magnitude * w // base for w in weights]
+    rest = magnitude - sum(floors)
+    # Der größte Rest zuerst; bei Gleichstand die vordere Position. Ohne den
+    # Index als zweites Kriterium hinge die Verteilung an der Sortierstabilität.
+    order = sorted(
+        range(len(weights)),
+        key=lambda i: (-((magnitude * weights[i]) % base), i),
+    )
+    for i in order[:rest]:
+        floors[i] += 1
+    return [sign * f for f in floors]
+
+
+def shareable_items(transaction: Transaction) -> list[LineItem]:
+    """Die Elemente, die sich einzeln teilen lassen.
+
+    Ohne Betrag lässt sich nichts aufteilen, und eine Nullzeile beizulegen
+    änderte am Anteil nichts — beides fliegt raus, damit die Auswahl in der
+    Oberfläche nur Zeilen zeigt, bei denen ein Häkchen etwas bewirkt.
+    """
+    return [item for item in transaction.line_items if item.has_amount]
+
+
 async def create_share(
     session: AsyncSession,
     transaction: Transaction,
@@ -74,21 +155,50 @@ async def create_share(
     mode: str = MODE_EVEN,
     amount_cents: int | None = None,
     note: str | None = None,
+    line_item_ids: Sequence[uuid.UUID] | None = None,
 ) -> ExpenseShare:
-    """Teilt eine Buchung mit einer Person.
+    """Teilt eine Buchung — ganz oder einzelne Elemente — mit einer Person.
 
     ``transaction`` muss dem teilenden Benutzer gehören — geprüft wird das
     beim Laden (``expenses.find_owned``), nicht hier: eine fremde Buchung
     kommt gar nicht erst bis hierher.
+
+    ``line_item_ids`` grenzt ein, **worauf** sich der Anteil bezieht. Ohne die
+    Angabe ist die ganze Buchung gemeint; der Anteil wird trotzdem auf ihre
+    Elemente verteilt, sofern es welche gibt (Begründung am Modell
+    ``ExpenseShareItem``).
     """
     if counterpart.id == transaction.user_id:
-        raise ShareError("Mit sich selbst teilen geht nicht")
-
-    cents = amount_cents if amount_cents is not None else amount_for_mode(mode, transaction.amount_cents)
-    if cents == 0:
-        raise ShareError("Ein Anteil über 0 Cent ist keine Abmachung")
+        raise ShareError("error.share_self")
     if mode not in MODES:
-        raise ShareError(f"Unbekannter Modus {mode!r}")
+        raise ShareError("error.share_mode", mode=repr(mode))
+
+    available = shareable_items(transaction)
+
+    if line_item_ids is None:
+        chosen = available
+        # Die ganze Buchung, also ihr Betrag — und nicht die Summe der
+        # Elemente. Beides ist bei einem gebuchten Beleg dasselbe (die
+        # Summenklammer erzwingt es), bei einer Handeingabe mit nur teilweise
+        # erfassten Elementen aber nicht, und dort ist die Buchung gemeint.
+        base = transaction.amount_cents
+    else:
+        # dict.fromkeys statt set: Duplikate raus, Reihenfolge bleibt — sie
+        # entscheidet bei gleichem Rest, wer den zusätzlichen Cent bekommt.
+        wanted = list(dict.fromkeys(line_item_ids))
+        by_id = {item.id: item for item in available}
+        if any(item_id not in by_id for item_id in wanted):
+            # Fremd, unbekannt oder ohne Betrag sind von außen dasselbe. Die
+            # IDs stehen bewusst nicht in der Meldung.
+            raise ShareError("error.share_item_unknown")
+        chosen = [by_id[item_id] for item_id in wanted]
+        if not chosen:
+            raise ShareError("error.share_no_items")
+        base = sum(item.total_cents or 0 for item in chosen)
+
+    cents = amount_cents if amount_cents is not None else amount_for_mode(mode, base)
+    if cents == 0:
+        raise ShareError("error.share_zero")
 
     share = ExpenseShare(
         transaction_id=transaction.id,
@@ -97,23 +207,30 @@ async def create_share(
         amount_cents=cents,
         mode=mode,
         note=note,
+        items=[
+            ExpenseShareItem(line_item_id=item.id, amount_cents=portion)
+            for item, portion in zip(
+                chosen,
+                distribute(cents, [abs(item.total_cents or 0) for item in chosen]),
+                strict=True,
+            )
+        ],
     )
     session.add(share)
     try:
         await session.commit()
     except IntegrityError:
         await session.rollback()
-        raise ShareError(
-            "Diese Buchung ist mit dieser Person bereits geteilt"
-        ) from None
+        raise ShareError("error.share_duplicate") from None
 
     await session.refresh(share)
     log.info(
-        "Buchung %s geteilt mit %s (%d Cent, %s)",
+        "Buchung %s geteilt mit %s (%d Cent, %s, %d Elemente)",
         transaction.id,
         counterpart.public_id,
         cents,
         mode,
+        len(share.items),
     )
     return share
 
@@ -298,11 +415,8 @@ async def delete_share(session: AsyncSession, share: ExpenseShare) -> None:
     await session.commit()
 
 
-async def shared_transaction_ids(
-    session: AsyncSession, user_id: uuid.UUID
-) -> set[uuid.UUID]:
-    """IDs eigener Buchungen, die geteilt sind — für die Markierung in der Liste."""
-    rows = await session.scalars(
-        select(ExpenseShare.transaction_id).where(ExpenseShare.owner_id == user_id)
-    )
-    return set(rows)
+# ``shared_transaction_ids()`` stand hier einmal und markierte in der
+# Buchungsliste, welche Zeilen geteilt sind. Ersetzt durch
+# ``ledger.recent_rows()``: die Zeilen tragen ihre Anteile jetzt ohnehin mit,
+# weil der Betrag daraus gerechnet wird. Ein zweiter SELECT für dieselbe
+# Auskunft wäre nur eine weitere Stelle, die veralten kann.

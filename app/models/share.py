@@ -41,6 +41,7 @@ from app.db.base import Base, TimestampMixin
 from app.db.uuid7 import uuid7
 
 if TYPE_CHECKING:
+    from app.models.line_item import LineItem
     from app.models.transaction import Transaction
     from app.models.user import User
 
@@ -109,10 +110,29 @@ class ExpenseShare(TimestampMixin, Base):
     )
     owner: Mapped["User"] = relationship(foreign_keys=[owner_id], lazy="selectin")
     counterpart: Mapped["User"] = relationship(foreign_keys=[counterpart_id], lazy="selectin")
+    items: Mapped[list["ExpenseShareItem"]] = relationship(
+        back_populates="share",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
 
     @property
     def is_settled(self) -> bool:
         return self.settled_at is not None
+
+    @property
+    def is_partial(self) -> bool:
+        """Ob sich der Anteil nur auf einen Teil der Buchung bezieht.
+
+        Bei einer ganz geteilten Buchung stehen hier zwar auch Elementzeilen —
+        aber eben alle. Erst wenn welche fehlen, ist die Auskunft „3 von 8
+        Elementen" eine Information und keine Umständlichkeit.
+        """
+        if not self.items:
+            return False
+        return len(self.items) < sum(
+            1 for item in self.transaction.line_items if item.has_amount
+        )
 
     def signed_for(self, user_id: uuid.UUID) -> int:
         """Der Betrag aus Sicht von ``user_id``: positiv = bekommt Geld.
@@ -129,3 +149,54 @@ class ExpenseShare(TimestampMixin, Base):
 
     def __repr__(self) -> str:  # pragma: no cover - Debug-Hilfe
         return f"<ExpenseShare {self.id} {self.amount_cents}c {self.mode}>"
+
+
+class ExpenseShareItem(Base):
+    """Ein einzelnes geteiltes Element einer Buchung.
+
+    Ein Anteil kann sich auf die ganze Buchung beziehen oder nur auf einige
+    ihrer Elemente („den Wein zahlen wir zusammen, den Rest nicht"). Beides
+    landet hier: sobald an der Buchung überhaupt Elemente hängen, wird der
+    Anteil auf sie **verteilt**, auch wenn alle gemeint waren.
+
+    Der Grund ist die Auswertung. Sie schlüsselt eine Kategorie in
+    Warengruppen auf, und diese Aufschlüsselung muss auf die Segmentsumme
+    aufgehen (CLAUDE.md, „Kategorie im Ring, Warengruppe im Fenster"). Stünde
+    der abgegebene Betrag nur an der Buchung, fehlte den Warengruppen genau
+    dieser Betrag und die Liste zeigte mehr an, als der Ring behauptet.
+
+    Deshalb gilt: ``sum(items.amount_cents) == share.amount_cents``, sobald es
+    überhaupt Elementzeilen gibt. Verteilt wird in
+    ``app/services/shares.py:distribute()``.
+    """
+
+    __tablename__ = "expense_share_items"
+    __table_args__ = (
+        UniqueConstraint("share_id", "line_item_id", name="uq_share_items_share_line"),
+        Index("ix_expense_share_items_share_id", "share_id"),
+        Index("ix_expense_share_items_line_item_id", "line_item_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid7)
+
+    share_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("expense_shares.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    line_item_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("line_items.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    # Vorzeichenbehaftet aus Sicht des Besitzers, genau wie am Anteil selbst.
+    # Anders als dort ist 0 erlaubt: die Verteilung eines Anteils auf viele
+    # Elemente darf für ein Ein-Cent-Element null ergeben.
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    share: Mapped["ExpenseShare"] = relationship(back_populates="items")
+    line_item: Mapped["LineItem"] = relationship(lazy="selectin")
+
+    def __repr__(self) -> str:  # pragma: no cover - Debug-Hilfe
+        return f"<ExpenseShareItem {self.id} {self.amount_cents}c>"

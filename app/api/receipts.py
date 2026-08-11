@@ -8,7 +8,8 @@ from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Response, U
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, SessionDep, SettingsDep
+from app import i18n
+from app.api.deps import CurrentLanguage, CurrentUser, SessionDep, SettingsDep
 from app.models.attachment import Attachment
 from app.models.user import User
 from app.ocr.tasks import process_attachment
@@ -45,13 +46,14 @@ async def upload_receipts(
     session: SessionDep,
     settings: SettingsDep,
     user: CurrentUser,
+    lang: CurrentLanguage,
     background_tasks: BackgroundTasks,
     file: Annotated[list[UploadFile], File(description="Ein oder mehrere Belegbilder")],
 ) -> ReceiptUploadResponse:
     if not file:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Mindestens eine Datei im Feld 'file' erforderlich",
+            detail=i18n.t("error.file_required", lang),
         )
 
     results: list[AttachmentOut] = []
@@ -87,7 +89,8 @@ async def _load_attachment(
     attachment = await service.find_by_id(session, attachment_id, user.id)
     if attachment is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Beleg nicht gefunden"
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=i18n.t("error.receipt_not_found", user.language),
         )
     return attachment
 
@@ -106,7 +109,7 @@ async def _load_attachment(
     response_class=FileResponse,
 )
 async def receipt_image(
-    attachment_id: uuid.UUID, session: SessionDep, user: CurrentUser
+    attachment_id: uuid.UUID, session: SessionDep, user: CurrentUser, lang: CurrentLanguage
 ) -> FileResponse:
     attachment = await _load_attachment(session, attachment_id, user)
 
@@ -115,14 +118,14 @@ async def receipt_image(
         # für alte Belege und kein Fehler im engeren Sinn.
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Bild wurde bereits von der Platte geräumt",
+            detail=i18n.t("error.image_purged", lang),
         )
 
     path = Path(attachment.file_path)
     if not path.is_file():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Bilddatei fehlt auf der Platte",
+            detail=i18n.t("error.image_missing", lang),
         )
 
     return FileResponse(
@@ -227,6 +230,7 @@ async def book_receipt(
     payload: ReceiptBookingCreate,
     session: SessionDep,
     user: CurrentUser,
+    lang: CurrentLanguage,
     response: Response,
     background_tasks: BackgroundTasks,
 ) -> ExpenseOut:
@@ -236,7 +240,8 @@ async def book_receipt(
         transaction, created = await booking_service.book_receipt(session, attachment, payload)
     except booking_service.SumMismatch as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=exc.localized(lang),
         ) from exc
 
     if created:

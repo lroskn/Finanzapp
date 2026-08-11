@@ -54,7 +54,7 @@ async def test_liste_zeigt_nur_eigene_buchungen(client: AsyncClient) -> None:
 async def test_auswertung_rechnet_nur_ueber_eigene_buchungen(
     web_client: AsyncClient,
 ) -> None:
-    """Acht Aggregate, und jedes einzelne muss den Filter tragen.
+    """Elf Aggregate, und jedes einzelne muss den Filter tragen.
 
     Geprüft wird über die gerenderte Seite, weil dort alle Aggregate
     zusammenlaufen: eine Zahl, die nicht gefiltert wird, taucht hier auf.

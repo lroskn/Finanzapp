@@ -23,6 +23,7 @@ import secrets
 import string
 import sys
 
+from app import i18n
 from app.db.session import dispose_engine, get_sessionmaker
 from app.models.user import UNUSABLE_PASSWORD
 from app.services import users as service
@@ -65,12 +66,17 @@ async def cmd_add(args: argparse.Namespace) -> int:
 
         password = _prompt_password()
         user = await service.create_user(
-            session, args.handle, password=password, display_name=args.name
+            session,
+            args.handle,
+            password=password,
+            display_name=args.name,
+            language=args.language,
         )
 
         print()
         print(f"  Benutzer:    {user.handle}")
         print(f"  Anzeigename: {user.display_name}")
+        print(f"  Sprache:     {user.language}   (umstellbar unter /einstellungen)")
         print(f"  Benutzer-ID: {user.public_id}   (zum Teilen weitergeben)")
         print(f"  API-Token:   {user.api_token}")
         print()
@@ -131,6 +137,13 @@ def build_parser() -> argparse.ArgumentParser:
     add = sub.add_parser("add", help="Benutzer anlegen")
     add.add_argument("handle", help="Anmeldename, klein")
     add.add_argument("--name", help="Anzeigename, sonst wie der Anmeldename")
+    add.add_argument(
+        "--language",
+        "--sprache",
+        choices=i18n.LANGUAGES,
+        default=i18n.DEFAULT_LANGUAGE,
+        help="Oberflächensprache des Kontos (Default: de)",
+    )
     add.set_defaults(func=cmd_add)
 
     lst = sub.add_parser("list", help="Benutzer auflisten")

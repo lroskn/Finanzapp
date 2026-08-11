@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Geteilt{% endblock %}
+{% block title %}{{ t('shared.title') }}{% endblock %}
 
 {% macro person(share) -%}
   {%- if share.owner_id == user.id -%}{{ share.counterpart.label }}
@@ -17,11 +17,8 @@
 {%- endmacro %}
 
 {% block content %}
-  <h1>Geteilt</h1>
-  <p class="sub">
-    Wer wem was schuldet. Geteilte Buchungen bleiben in der Auswertung dessen,
-    der sie erfasst hat — hier steht nur der Ausgleich daneben.
-  </p>
+  <h1>{{ t('shared.title') }}</h1>
+  <p class="sub">{{ t('shared.subtitle') }}</p>
 
   {# ------------------------------------------------------------- Salden #}
   {#  Die Richtung steht als Satz über der Zahl, und die Zahl selbst ist
@@ -34,11 +31,11 @@
         <div class="card">
           <div class="card-label">
             {% if b.net_cents > 0 %}
-              {{ b.counterpart.label }} schuldet dir
+              {{ t('shared.owes_you', name=b.counterpart.label) }}
             {% elif b.net_cents < 0 %}
-              Du schuldest {{ b.counterpart.label }}
+              {{ t('shared.you_owe', name=b.counterpart.label) }}
             {% else %}
-              {{ b.counterpart.label }} — ausgeglichen
+              {{ t('shared.settled_up', name=b.counterpart.label) }}
             {% endif %}
           </div>
           <div class="card-value {{ 'pos' if b.net_cents > 0 else 'neg' }}">
@@ -47,8 +44,7 @@
           {# Gebeugt wie der Elemente-Zähler in der Buchungsliste: „1 offener
              Posten", nicht „1 offene Posten". #}
           <div class="card-note">
-            {% if b.open_count == 1 %}1 offener Posten
-            {% else %}{{ b.open_count }} offene Posten{% endif %}
+            {{ t('shared.open_count', count=b.open_count) }}
             · ID <code>{{ b.counterpart.public_id }}</code>
           </div>
         </div>
@@ -57,24 +53,24 @@
   {% endif %}
 
   {# -------------------------------------------------------------- Offen #}
-  <h2>Offen</h2>
+  <h2>{{ t('shared.open') }}</h2>
   {% if open_shares %}
     <div class="scroll">
       <table>
         <thead>
           <tr>
-            <th>Datum</th>
-            <th>Mit wem</th>
-            <th>Buchung</th>
-            <th>Aufteilung</th>
-            <th class="amount">Betrag</th>
+            <th>{{ t('common.date') }}</th>
+            <th>{{ t('shared.with_whom') }}</th>
+            <th>{{ t('shared.transaction') }}</th>
+            <th>{{ t('shared.split') }}</th>
+            <th class="amount">{{ t('common.amount') }}</th>
             <th></th>
           </tr>
         </thead>
         <tbody>
           {% for s in open_shares %}
             <tr data-share="{{ s.id }}">
-              <td class="date">{{ s.transaction.booked_at.strftime("%d.%m.%Y") }}</td>
+              <td class="date">{{ s.transaction.booked_at | datum }}</td>
               <td>{{ person(s) }}</td>
               <td>
                 {{ s.transaction.merchant or "—" }}
@@ -84,20 +80,29 @@
               </td>
               <td>
                 <span class="tag">
-                  {%- if s.mode == "even" -%}50/50
-                  {%- elif s.mode == "full" -%}voll
-                  {%- else -%}übernommen{%- endif -%}
+                  {%- if s.mode == "even" -%}{{ t('shared.mode_even') }}
+                  {%- elif s.mode == "full" -%}{{ t('shared.mode_full') }}
+                  {%- else -%}{{ t('shared.mode_reverse') }}{%- endif -%}
                 </span>
+                {# Nur bei einer Teilmenge: „alle Elemente" sagt dasselbe wie
+                   der Betrag daneben und verlängert nur die Zeile. #}
+                {% if s.is_partial %}
+                  <span class="tag">
+                    {{ t('shared.item_subset',
+                          count=s.items|length,
+                          total=s.transaction.line_items|length) }}
+                  </span>
+                {% endif %}
                 {% if s.note %}<span class="hint">{{ s.note }}</span>{% endif %}
               </td>
               <td class="amount">{{ signed(s) }}</td>
               <td class="tight">
                 <button type="button" class="chip" data-settle="{{ s.id }}">
-                  beglichen
+                  {{ t('shared.settle') }}
                 </button>
                 {% if s.owner_id == user.id %}
                   <button type="button" class="chip danger" data-delete="{{ s.id }}"
-                          title="Teilung zurücknehmen">×</button>
+                          title="{{ t('shared.revoke_title') }}">×</button>
                 {% endif %}
               </td>
             </tr>
@@ -107,27 +112,27 @@
     </div>
   {% else %}
     <p class="empty">
-      Nichts offen. Buchungen teilst du in der
-      <a href="/buchungen">Buchungsliste</a>.
+      {{ t('shared.none_open') }}
+      <a href="/buchungen">{{ t('shared.none_open_link') }}</a>.
     </p>
   {% endif %}
 
   {# ----------------------------------------------------------- Erledigt #}
   {% if settled_shares %}
     <details style="margin-top:2rem">
-      <summary>Bereits beglichen ({{ settled_shares | length }})</summary>
+      <summary>{{ t('shared.already_settled', count=settled_shares|length) }}</summary>
       <div class="scroll">
         <table>
           <tbody>
             {% for s in settled_shares %}
               <tr data-share="{{ s.id }}" class="muted-row">
-                <td class="date">{{ s.transaction.booked_at.strftime("%d.%m.%Y") }}</td>
+                <td class="date">{{ s.transaction.booked_at | datum }}</td>
                 <td>{{ person(s) }}</td>
                 <td>{{ s.transaction.merchant or "—" }}</td>
                 <td class="amount">{{ signed(s) }}</td>
                 <td class="tight">
                   <button type="button" class="chip" data-unsettle="{{ s.id }}">
-                    doch nicht
+                    {{ t('shared.unsettle') }}
                   </button>
                 </td>
               </tr>
@@ -161,6 +166,7 @@
 (() => {
   "use strict";
   const A = window.App;
+  const T = window.I18N.t;
   const msg = () => document.getElementById("msg");
 
   /* Nach jeder Änderung neu laden statt die Zeile im DOM umzubauen: die
@@ -182,14 +188,14 @@
 
     if (el.dataset.settle) {
       act(`/api/shares/${el.dataset.settle}/settle`, { method: "POST" },
-          "Konnte nicht als beglichen markiert werden");
+          T("settle_failed"));
     } else if (el.dataset.unsettle) {
       act(`/api/shares/${el.dataset.unsettle}/settle?settled=false`, { method: "POST" },
-          "Konnte nicht zurückgesetzt werden");
+          T("unsettle_failed"));
     } else if (el.dataset.delete) {
-      if (!confirm("Teilung zurücknehmen? Der Posten verschwindet bei beiden.")) return;
+      if (!confirm(T("revoke_confirm"))) return;
       act(`/api/shares/${el.dataset.delete}`, { method: "DELETE" },
-          "Konnte nicht entfernt werden");
+          T("delete_failed"));
     }
   });
 })();

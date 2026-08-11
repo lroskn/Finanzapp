@@ -4,7 +4,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from app.api.deps import SessionDep
+from app import i18n
+from app.api.deps import CurrentLanguage, SessionDep
 from app.llm.base import ClassifierError
 from app.models.product_alias import ORIGIN_MANUAL
 from app.schemas.alias import (
@@ -78,14 +79,17 @@ async def lookup(
         503: {"description": "Kein ANTHROPIC_API_KEY gesetzt, Klassifizierung abgeschaltet"},
     },
 )
-async def classify_aliases(payload: ClassifyRequest, session: SessionDep) -> ClassifyResponse:
+async def classify_aliases(
+    payload: ClassifyRequest, session: SessionDep, lang: CurrentLanguage
+) -> ClassifyResponse:
     try:
         report = await classify_service.classify_unknown(
             session, payload.names, merchant=payload.merchant
         )
     except classify_service.ClassifierUnavailable as exc:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=exc.localized(lang),
         ) from exc
     except ClassifierError as exc:
         # Getrennt von 503: „nicht konfiguriert" und „Aufruf gescheitert" sind
@@ -94,7 +98,7 @@ async def classify_aliases(payload: ClassifyRequest, session: SessionDep) -> Cla
         # dort genau das, und sonst rät man auf der Prüfseite.
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Sprachmodell nicht erreichbar: {exc}",
+            detail=i18n.t("error.llm_unreachable", lang, detail=exc),
         ) from exc
 
     return ClassifyResponse(
@@ -118,7 +122,9 @@ async def classify_aliases(payload: ClassifyRequest, session: SessionDep) -> Cla
         "ein bereits bestätigter: du korrigierst dich selbst."
     ),
 )
-async def create_alias(payload: AliasCreate, session: SessionDep) -> AliasOut:
+async def create_alias(
+    payload: AliasCreate, session: SessionDep, lang: CurrentLanguage
+) -> AliasOut:
     try:
         alias = await service.upsert(
             session,
@@ -127,6 +133,7 @@ async def create_alias(payload: AliasCreate, session: SessionDep) -> AliasOut:
             merchant=payload.merchant,
             origin=ORIGIN_MANUAL,
             confirmed=True,
+            lang=lang,
         )
     except ValueError as exc:
         # Normalisiert bleibt nichts übrig ("...", "* *"). Das ist eine

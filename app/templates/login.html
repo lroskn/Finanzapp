@@ -1,20 +1,23 @@
 {% extends "base.html" %}
 
-{% block title %}Anmelden{% endblock %}
+{% block title %}{{ t('login.title') }}{% endblock %}
 
 {% block content %}
   {# Kein <nav> auf dieser Seite: die Ziele dahinter sind ohne Anmeldung
      ohnehin nicht erreichbar, und Links, die alle auf dieselbe Seite
      zurückwerfen, sind nur Lärm. base.html rendert die Navigation nur, wenn
-     `user` gesetzt ist — hier ist es das nicht. #}
-  <h1>Anmelden</h1>
-  <p class="sub">Finanzen · nur im Tailnet erreichbar</p>
+     `user` gesetzt ist — hier ist es das nicht.
+
+     Die Sprache kommt hier als einziger Seite aus dem Accept-Language des
+     Browsers: es gibt noch keinen Benutzer, dessen Einstellung gälte. #}
+  <h1>{{ t('login.title') }}</h1>
+  <p class="sub">{{ t('login.subtitle') }}</p>
 
   <form id="login-form" autocomplete="on">
     <fieldset>
-      <legend>Konto</legend>
+      <legend>{{ t('login.account') }}</legend>
       <label>
-        Anmeldename
+        {{ t('login.handle') }}
         {# autofocus nur hier: das ist das erste und einzige Feld, in das
            jemand auf dieser Seite tippen will. #}
         <input id="handle" name="username" autocomplete="username"
@@ -22,18 +25,18 @@
                required autofocus>
       </label>
       <label>
-        Passwort
+        {{ t('login.password') }}
         <input id="password" name="password" type="password"
                autocomplete="current-password" required>
       </label>
-      <button type="submit" id="submit">Anmelden</button>
+      <button type="submit" id="submit">{{ t('login.submit') }}</button>
     </fieldset>
   </form>
 
   <div id="msg" hidden></div>
 
   <p class="hint">
-    Kein Konto? Konten legt der Betreiber auf der Kommandozeile an:
+    {{ t('login.no_account') }}
     <code>docker compose exec api python -m app.users add &lt;name&gt;</code>
   </p>
 {% endblock %}
@@ -43,6 +46,7 @@
 (() => {
   "use strict";
   const A = window.App;
+  const T = window.I18N.t;
   const $ = (id) => document.getElementById(id);
 
   /* Vom Server geprüft und auf seiteninterne Ziele beschränkt (_safe_next in
@@ -69,7 +73,7 @@
         /* Nicht A.api() benutzen: das würde bei 401 auf /login umleiten —
            also genau auf die Seite, auf der man schon steht. */
         const detail = res.status === 401
-          ? "Anmeldename oder Passwort falsch."
+          ? T("login_failed")
           : await A.describeError(res);
         A.show($("msg"), detail, false);
         $("password").value = "";
@@ -79,7 +83,7 @@
 
       location.href = NEXT;
     } catch (err) {
-      A.show($("msg"), `Netzwerkfehler: ${err.message}`, false);
+      A.show($("msg"), T("network_error", { message: err.message }), false);
     } finally {
       button.disabled = false;
     }

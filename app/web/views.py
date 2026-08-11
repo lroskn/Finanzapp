@@ -21,14 +21,16 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
 from sqlalchemy import text
 
+from app import i18n
 from app.api.deps import SessionDep
 from app.models.user import UNUSABLE_PASSWORD, User
 from app.money import format_cents, format_percent, format_qty
 from app.services import aliases as alias_service
 from app.services import categories as category_service
-from app.services import expenses as expense_service
+from app.services import ledger as ledger_service
 from app.services import receipts as receipt_service
 from app.services import reporting as reporting_service
 from app.services import sessions as session_service
@@ -38,9 +40,58 @@ log = logging.getLogger(__name__)
 
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
-templates.env.filters["cents"] = format_cents
-templates.env.filters["qty"] = format_qty
-templates.env.filters["pct"] = format_percent
+
+
+# Filter und ``t()`` holen sich die Sprache aus dem Template-Kontext, statt sie
+# als Argument durchgereicht zu bekommen. Der Grund ist Vollständigkeit: ein
+# ``{{ betrag | cents }}``, das irgendwo ohne Sprache steht, wäre auf einer
+# englischen Seite still deutsch formatiert und fiele erst jemandem auf, der
+# genau hinsieht. So kann es das nicht geben — es gibt keinen Aufrufweg ohne
+# Sprache. ``lang`` setzt ``_context()`` auf jeder Seite.
+@pass_context
+def _lang(ctx: dict[str, object]) -> str:
+    return str(ctx.get("lang", i18n.DEFAULT_LANGUAGE))
+
+
+@pass_context
+def _t(ctx: dict[str, object], key: str, **params: object) -> str:
+    return i18n.t(key, _lang(ctx), **params)
+
+
+@pass_context
+def _cents(ctx: dict[str, object], cents: int, currency: str = "EUR") -> str:
+    return format_cents(cents, currency, _lang(ctx))
+
+
+@pass_context
+def _qty(ctx: dict[str, object], qty: object, empty: str = "—") -> str:
+    return format_qty(qty, empty, _lang(ctx))  # type: ignore[arg-type]
+
+
+@pass_context
+def _pct(ctx: dict[str, object], share: object) -> str:
+    return format_percent(share, _lang(ctx))  # type: ignore[arg-type]
+
+
+@pass_context
+def _date(ctx: dict[str, object], value: object) -> str:
+    return i18n.format_date(value, _lang(ctx))  # type: ignore[arg-type]
+
+
+@pass_context
+def _datetime(ctx: dict[str, object], value: object) -> str:
+    return i18n.format_datetime(value, _lang(ctx))  # type: ignore[arg-type]
+
+
+templates.env.filters["cents"] = _cents
+templates.env.filters["qty"] = _qty
+templates.env.filters["pct"] = _pct
+# Datum und Uhrzeit liefen bisher über strftime im Template. Das ging, solange
+# es genau eine Schreibweise gab; mit drei Sprachen wären es drei Muster an
+# jeder einzelnen Stelle.
+templates.env.filters["datum"] = _date
+templates.env.filters["zeitpunkt"] = _datetime
+templates.env.globals["t"] = _t
 
 router = APIRouter(tags=["public"])
 
@@ -91,8 +142,21 @@ def _context(request: Request, user: User, page: str, **extra: object) -> dict[s
 
     ``user`` steht auf jeder Seite zur Verfügung, weil die Kopfzeile den
     Anzeigenamen und das Einstellungen-Fenster die Benutzer-ID braucht.
+
+    ``lang`` steht **hier** und nicht in den einzelnen Handlern: davon hängen
+    ``t()`` und alle Formatfilter ab, und eine Seite, die es zu setzen vergäße,
+    wäre still deutsch. Über diesen einen Weg kann das nicht passieren.
     """
-    return {"user": user, "page": page, **extra}
+    return {
+        "user": user,
+        "page": page,
+        "lang": i18n.normalize(user.language),
+        "html_lang": i18n.html_lang(user.language),
+        # Der JS-Teil des Katalogs, den base.html als JSON ins Markup legt.
+        "js_messages": i18n.catalog_for(user.language, "js."),
+        "number_format": i18n.number_format(user.language),
+        **extra,
+    }
 
 
 @router.get("/health", summary="Liveness inklusive DB-Ping")
@@ -130,10 +194,22 @@ async def login_page(request: Request, session: SessionDep, next: str = "/") -> 
     if user is not None:
         return RedirectResponse(url=_safe_next(next), status_code=status.HTTP_303_SEE_OTHER)
 
+    # Die einzige Seite ohne angemeldeten Benutzer und damit die einzige, auf
+    # der der Browser entscheidet. Sobald jemand ein Konto hat, gilt
+    # ``users.language`` — sonst spränge die Oberfläche um, wenn dieselbe
+    # Person den Browser wechselt.
+    lang = i18n.negotiate(request.headers.get("accept-language"))
     return templates.TemplateResponse(
         request=request,
         name="login.html",
-        context={"next": _safe_next(next), "page": "login"},
+        context={
+            "next": _safe_next(next),
+            "page": "login",
+            "lang": lang,
+            "html_lang": i18n.html_lang(lang),
+            "js_messages": i18n.catalog_for(lang, "js."),
+            "number_format": i18n.number_format(lang),
+        },
     )
 
 
@@ -170,7 +246,9 @@ async def auswertung(
     ``app/services/reporting.py`` — hier steht keine Businesslogik.
     """
     kind = PERIOD_KINDS.get(zeitraum.lower(), reporting_service.KIND_MONTH)
-    report = await reporting_service.build_report(session, user.id, kind=kind, key=p)
+    report = await reporting_service.build_report(
+        session, user.id, kind=kind, key=p, lang=user.language
+    )
 
     return templates.TemplateResponse(
         request=request,
@@ -185,8 +263,6 @@ async def auswertung(
             zeitraum="jahr" if report.period.kind == reporting_service.KIND_YEAR else "monat",
             ring_circumference=round(reporting_service.RING_CIRCUMFERENCE, 2),
             report_tz=reporting_service.REPORT_TZ_NAME,
-            LABEL_NO_ITEMS=reporting_service.LABEL_NO_ITEMS,
-            LABEL_NO_GROUP=reporting_service.LABEL_NO_GROUP,
         ),
     )
 
@@ -212,10 +288,12 @@ async def auswertung_alt(request: Request) -> RedirectResponse:
 async def buchungen(
     request: Request, session: SessionDep, user: CurrentWebUser
 ) -> HTMLResponse:
-    transactions = await expense_service.recent_expenses(session, user.id, limit=INDEX_LIMIT)
-    # Welche davon geteilt sind — ein SELECT für die ganze Liste, damit die
-    # Markierung nicht pro Zeile nachfragt.
-    shared = await share_service.shared_transaction_ids(session, user.id)
+    """Eigene Buchungen **und** übernommene Anteile, in einer Liste.
+
+    Die Zeilen kommen fertig aus ``app/services/ledger.py`` — mit dem Betrag,
+    der auf den Betrachter entfällt, und den Elementen, die ihn angehen. Die
+    Seite entscheidet nichts davon selbst; sie zeigt an.
+    """
     return templates.TemplateResponse(
         request=request,
         name="index.html",
@@ -223,8 +301,7 @@ async def buchungen(
             request,
             user,
             "buchungen",
-            transactions=transactions,
-            shared_ids=shared,
+            rows=await ledger_service.recent_rows(session, user.id, limit=INDEX_LIMIT),
             recent_counterparts=await share_service.recent_counterparts(session, user.id),
         ),
     )
@@ -299,6 +376,7 @@ async def einstellungen(
             # in der Präsentationsschicht nichts verloren, auch nicht zum
             # Vergleichen.
             has_password=user.password_hash != UNUSABLE_PASSWORD,
+            languages=[(code, i18n.LANGUAGE_LABELS[code]) for code in i18n.LANGUAGES],
         ),
     )
 
@@ -357,7 +435,10 @@ async def pruefen_detail(
     if attachment is None:
         # Fremd und nicht vorhanden sind hier dasselbe — siehe _load_attachment
         # in app/api/receipts.py.
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Beleg nicht gefunden")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=i18n.t("error.receipt_not_found", user.language),
+        )
 
     booked = await receipt_service.booked_transaction(session, attachment)
 

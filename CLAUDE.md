@@ -17,6 +17,17 @@ eigenen Buchungen und Belege; geteilt wird nur, was ausdrücklich geteilt wird
 über einen persönlichen Bearer-Token für alles ohne Browser — Details unter
 „Auth".
 
+**Wer teilt, teilt die Zahl.** Eine geteilte Ausgabe zählt bei beiden Seiten
+mit dem jeweiligen Anteil — in der Buchungsliste und in der Auswertung. Die
+Buchung selbst bleibt unverändert bei dem, der sie erfasst hat; ausgerechnet
+wird die Sicht darauf in `app/services/ledger.py`. Geteilt werden kann die
+ganze Buchung oder einzelne Elemente.
+
+Die Oberfläche gibt es auf **Deutsch, Englisch und Spanisch**; die Sprache hängt
+am Konto, nicht am Browser. Was ein Mensch eingetippt hat — Kategorien,
+Warengruppen, Zahlarten — bleibt dabei stehen, wie es eingetippt wurde. Details
+unter „Sprachen".
+
 ## Maschine
 
 Die Anwendung läuft nur hier. Wer Größen abschätzt — Laufzeiten, RAM, Platte —
@@ -125,9 +136,12 @@ Bankanbindung, PayPal etc. andocken, ohne das Schema zu ändern.
 ```
 users ──1:n──> user_sessions
   │
-  ├──1:n──> transactions ──1:n──> line_items
-  │              ^   │
-  │              │   └──0:n──── expense_shares ──> users (counterpart)
+  ├──1:n──> transactions ──1:n──> line_items <───┐
+  │              ^   │                           │
+  │              │   └──0:n──── expense_shares   │
+  │              │                    │  │       │
+  │              │                    │  └─1:n─> expense_share_items
+  │              │                    └──> users (counterpart)
   │              │
   └──1:n──> attachments   (transaction_id ist NULLABLE:
                            ein Beleg kann vor der Buchung da sein)
@@ -141,6 +155,12 @@ Datentrennung, und sie hängt an der Query, nicht an der Oberfläche: jede
 Abfrage filtert darauf. Eine vergessene `WHERE user_id`-Klausel sieht in keiner
 Antwort falsch aus, solange man mit einem Konto testet — deshalb prüft
 `tests/test_trennung.py` jeden Pfad gegen **zwei** Benutzer.
+
+`expense_share_items` ist die einzige Stelle, an der ein Anteil auf einzelne
+`line_items` zeigt — und zwar auf die des **Besitzers**. Der Gegenpart bekommt
+darüber Lesezugriff auf genau diese Zeilen und auf keine andere; die Zeile in
+*seiner* Buchungsliste entsteht daraus und existiert nirgends als eigener
+Datensatz. Details unter „Geteilte Kosten".
 
 **Das Wörterbuch ist bewusst geteilt.** `product_aliases` hat keine `user_id`:
 es ist ein Nachschlagewerk und wird umso besser, je mehr Belege hineinlaufen.
@@ -730,6 +750,7 @@ Nur auf der Kommandozeile (`app/users.py`):
 
 ```bash
 docker compose exec api python -m app.users add lucas
+docker compose exec api python -m app.users add maria --language es
 docker compose exec api python -m app.users list
 docker compose exec api python -m app.users passwd lucas
 docker compose exec api python -m app.users token lucas --rotate
@@ -803,11 +824,23 @@ sind anklickbar und öffnen ein `<dialog>` mit allen Positionen samt Warengruppe
 Menge, Einzelpreis und Summe; Zeilen ohne Positionen bleiben stumm — ein Klick,
 der ein leeres Fenster öffnet, ärgert mehr als eine tote Zeile.
 
-Der Inhalt des Fensters wird **serverseitig** gerendert und pro Buchung in ein
+**In der Liste stehen zwei Sorten Zeilen**, und sie kommen fertig gerechnet aus
+`ledger.recent_rows()`:
+
+- **eigene Buchungen**, mit dem Betrag, der nach dem Teilen auf einen selbst
+  entfällt. Ist geteilt worden, steht der volle Betrag klein darunter — sonst
+  fragt man sich bei jeder Zeile, wo der Rest geblieben ist.
+- **übernommene Anteile** an fremden Buchungen, markiert mit „von <Name>".
+  Zahlart und Notiz fehlen dort, das Belegbild ohnehin; anklickbar sind sie,
+  wenn Elemente geteilt wurden, und zeigen dann genau diese.
+
+Der Inhalt des Fensters wird **serverseitig** gerendert und pro Zeile in ein
 `<template>` gelegt, das JS beim Klick klont. Kein zweiter Lesepfad, kein Token:
 `LineItem` hängt per `selectin` ohnehin an der Buchung, die Seite hat die Daten
 also schon. Und Formatierung von Geld und Datum bleibt damit dort, wo sie laut
-Konvention hingehört — im Template, nicht in JS.
+Konvention hingehört — im Template, nicht in JS. Dasselbe gilt für die
+Elementauswahl im Teilen-Dialog: die Häkchenliste steht als `<template>` pro
+Buchung im Markup, JS klont sie und rechnet nur mit `data-total` weiter.
 
 Das native `<dialog>` bringt Fokusfalle, Escape und Backdrop mit. Ein
 nachgebauter Overlay wäre mehr JS bei schlechterer Tastaturbedienung.
@@ -815,20 +848,79 @@ nachgebauter Overlay wäre mehr JS bei schlechterer Tastaturbedienung.
 Die Fußzeile des Fensters zeigt `transactions.amount_cents`, nicht die Summe der
 Zeilen darüber. Beide sind beim Buchen gleich — dafür sorgt die Summenklammer —
 und der gespeicherte Betrag ist die Quelle, nicht eine nachgerechnete Zahl.
+Ist geteilt worden, kommt daneben eine zweite Spalte „Mein Anteil"; sie steht
+**nur** dann da, sonst wäre es eine Spalte mit denselben Zahlen.
 
 ## Geteilte Kosten
 
 Eine Buchung mit jemandem teilen, ohne dass sie ihm gehört. `/geteilt` zeigt
 die Salden und die offenen Posten, geteilt wird über den Knopf in der
-Buchungsliste.
+Buchungsliste — wahlweise die ganze Buchung oder einzelne **Elemente**.
 
-**Die Buchung bleibt beim Ersteller und zählt voll in seiner Auswertung.** Das
-Teilen legt *daneben* einen Schuldposten an (`expense_shares`). Der Grund ist
-derselbe wie bei `line_items.category`: eine erfasste Buchung ist ein
-abgeschlossener Datensatz, und was zwei Leute später miteinander ausmachen,
-darf die eigene Ausgabenhistorie nicht rückwirkend umschreiben. Wer wissen
-will, was ihn *netto* gekostet hat, liest den Saldo daneben — die beiden Zahlen
-beantworten verschiedene Fragen.
+**Die Buchung bleibt beim Ersteller. Die Zahl wird geteilt.** Das Teilen legt
+*daneben* einen Schuldposten an (`expense_shares`) und fasst die Buchung selbst
+nicht an: sie ist ein abgeschlossener Datensatz, ihr Betrag ist der, der auf
+dem Bon stand, und eine spätere Abmachung darf ihn nicht rückwirkend
+umschreiben — derselbe Grund wie bei `line_items.category`.
+
+Was sich aus dem Schuldposten ergibt, ist eine **Sicht**, und die rechnet
+`app/services/ledger.py` an genau einer Stelle aus:
+
+- Wer 20,00 € auslegt und hälftig teilt, sieht die Buchung in seiner Liste und
+  seiner Auswertung mit **10,00 €** — der volle Betrag steht als Kontext
+  daneben.
+- Der Gegenpart bekommt dieselben 10,00 € als eigene Zeile in *seiner*
+  Buchungsliste und in *seiner* Auswertung.
+
+Weil beide Seiten aus derselben gespeicherten Zahl entstehen, geht die Rechnung
+im Haushalt auf: was der eine weniger zählt, zählt der andere mehr. Genau
+deshalb sitzt die Umrechnung in einem Modul und nicht je einmal in der Liste
+und in der Auswertung — zwei Fassungen davon wären zwei Haushaltsbudgets.
+
+> **Das war einmal anders.** Bis August 2026 zählte eine geteilte Buchung beim
+> Ersteller **voll**, und der Gegenpart sah sie nur unter „Geteilte Kosten".
+> Die Begründung — eine Buchung ist abgeschlossen — gilt weiterhin und ist der
+> Grund, warum auch heute nichts an der Zeile geändert wird. Was dazukam, ist
+> die Trennung zwischen dem *Datensatz* und dem, was er für die Beteiligten
+> bedeutet.
+
+**Die Zeile beim Gegenpart ist eine Ableitung, keine zweite Buchung.** Es gibt
+nach wie vor keinen Datensatz, der zwei Leuten gehört: sie hat keine eigene ID
+in `transactions`, sie lässt sich nicht ändern, nicht weiterteilen und nicht
+löschen, und wenn der Besitzer die Teilung zurücknimmt, ist sie ersatzlos weg.
+Die Alternative wäre eine kopierte Buchung beim anderen gewesen — und damit
+zwei Datensätze über denselben Einkauf, die ab dem ersten Tippfehler
+auseinanderlaufen.
+
+### Elemente statt der ganzen Buchung
+
+Der Teilen-Dialog listet die Elemente der Buchung mit einem Häkchen je Zeile,
+alle vorausgewählt. Wer nichts anfasst, teilt wie bisher die ganze Buchung; wer
+abwählt, teilt den Rest nicht mit. Der Modus (50/50, voll, umgekehrt) rechnet
+dann über die **Summe der ausgewählten Elemente**.
+
+Gespeichert wird das in `expense_share_items` — eine Zeile je geteiltem Element
+mit ihrem Cent-Betrag. Zwei Eigenschaften hängen daran:
+
+- **`sum(items) == share.amount_cents`, immer.** Verteilt wird per
+  Größte-Reste-Verfahren (`shares.distribute()`), damit beim Aufteilen kein
+  Cent verlorengeht. Ein Anteil, der nicht auf seine Aufschlüsselung aufgeht,
+  produziert in der Auswertung eine Lücke, die niemand mehr zuordnen kann.
+- **Verteilt wird auch, wenn die ganze Buchung gemeint war.** Sonst fehlte den
+  Warengruppen im Detailfenster genau der abgegebene Betrag, während die
+  Kategorie darüber ihn schon abgezogen hat — die Aufschlüsselung ginge nicht
+  mehr auf die Segmentsumme auf (siehe „Kategorie im Ring, Warengruppe im
+  Fenster").
+
+**Der Gegenpart sieht nur die geteilten Elemente.** Drei von acht heißt drei;
+die anderen fünf sind der Einkauf des Besitzers. Dieselbe Zurückhaltung wie
+beim Belegbild, das ohnehin beim Eigentümer bleibt.
+
+Ein Anteil bezieht sich auf höchstens eine Teilmenge, weil
+`UNIQUE (transaction_id, counterpart_id)` steht: dieselbe Buchung ein zweites
+Mal mit **derselben** Person zu teilen bleibt eine 409. Mit einer *anderen*
+Person geht es — das ist der Fall, für den die Elementauswahl da ist, und
+deshalb bleibt der „teilen"-Knopf auch an einer bereits geteilten Zeile stehen.
 
 ### Der Betrag wird gespeichert, nicht die Regel
 
@@ -885,8 +977,11 @@ zweimal mit derselben Person geteilt wird — das wäre keine Korrektur, sondern
 eine stille Verdopplung der Schuld.
 
 **Der Gegenpart sieht die Buchung, aber nicht das Belegbild.** Händler, Betrag,
-Datum und Kategorie stehen im Posten; `/api/receipts/{id}/image` bleibt beim
-Eigentümer. Ein Bon zeigt mehr, als für eine Schuld nötig ist.
+Datum, Kategorie und die geteilten Elemente stehen im Posten;
+`/api/receipts/{id}/image` bleibt beim Eigentümer. Ein Bon zeigt mehr, als für
+eine Schuld nötig ist. **Die Zahlart geht ebenfalls nicht mit** — sie steht
+nicht in dem, was ein Anteil aussagt, und mit welcher Karte jemand bezahlt hat,
+geht den Schuldner nichts an.
 
 ### Salden
 
@@ -896,16 +991,51 @@ demselben Grund wie auf der Auswertungsseite. Beglichene Posten fallen aus dem
 Saldo, bleiben aber in „Zuletzt geteilt": die Liste beantwortet „mit wem hatte
 ich zu tun", nicht „wer schuldet mir".
 
+**Ausgeglichen heißt nicht weg.** Ein beglichener Posten verschwindet aus dem
+Saldo und bleibt im Ledger: bezahlt zu haben ändert nichts daran, dass die
+Ausgabe stattgefunden hat. Fiele die Zeile mit dem Ausgleich aus der Liste,
+schrumpfte der eigene Monat rückwirkend, sobald man das Geld überweist.
+
+### Der Ledger
+
+`app/services/ledger.py` ist die einzige Stelle, an der aus Buchungen und
+Anteilen wird, was jemand tatsächlich zählt. Es gibt sie in zwei Fassungen,
+weil zwei Seiten sie brauchen:
+
+| | Fassung | Für |
+| ---------------- | ------------------------------ | ------------------ |
+| `transactions()` | `UNION ALL`-Subquery über Buchungszeilen | die elf Aggregate der Auswertung |
+| `items()`        | dieselbe Idee für Elemente     | Warengruppen im Detailfenster |
+| `recent_rows()`  | fertige Zeilen als Objekte     | `/buchungen` |
+
+Die SQL-Fassungen stehen dort, wo früher `Transaction` bzw. `LineItem` stand.
+Damit steckt der **Eigentümerfilter im Ledger** und nicht mehr in
+`reporting._in_period()` — er kann in einem einzelnen Aggregat gar nicht mehr
+vergessen werden. Ein Benutzer hat je Buchung höchstens *eine* Zeile darin
+(entweder sie gehört ihm, oder er hat einen Anteil daran; mit sich selbst teilt
+niemand), deshalb ist der Join zwischen beiden Fassungen eindeutig.
+
+`recent_rows()` führt dagegen in Python zusammen: die Liste ist auf 50 Zeilen
+gedeckelt, und sie braucht ihre Elemente ohnehin als Objekte. Ein UNION lieferte
+Spalten, aus denen doch wieder nachgeladen werden müsste.
+
 ## Auswertung
 
-`/` ist die Startseite und zeigt einen Monat oder ein Jahr: vier Kennzahlen,
-einen Ring „wohin geht das Geld", zwölf Monatsbalken und zwei Ranglisten.
-Gerechnet wird in `app/services/reporting.py`, acht Aggregate, keine Schleife
-über Buchungen. Die Buchungsliste liegt auf `/buchungen`; `/auswertung` bleibt
+`/` ist die Startseite und zeigt einen Monat oder ein Jahr: einen farbigen
+Kopfblock mit der großen Saldo-Zahl und dem Saldoverlauf, darunter drei
+Kennzahlen-Karten, einen Ring „wohin geht das Geld", zwölf Monatsbalken und
+zwei Ranglisten. Gerechnet wird in `app/services/reporting.py`, elf Aggregate,
+keine Schleife über Buchungen. Die Buchungsliste liegt auf `/buchungen`; `/auswertung` bleibt
 als 307-Umleitung auf `/` bestehen, damit alte Lesezeichen weiter funktionieren.
 
+Gerechnet wird über den **Ledger**, nicht über `transactions`: eine geteilte
+Buchung zählt hier mit dem eigenen Anteil, ein übernommener Anteil zählt mit.
+Die Aggregate sehen deshalb `ledger.transactions(user_id)` bzw.
+`ledger.items(user_id)`, wo früher die Tabellen standen — Begründung unter
+„Geteilte Kosten / Der Ledger".
+
 **Die große Zahl in der Mitte ist kein Kontostand.** Sie ist die Summe aller je
-erfassten Buchungen. Einen Kontostand kann diese App nicht kennen — es gibt
+erfassten Buchungen, den eigenen Anteil an geteilten eingerechnet. Einen Kontostand kann diese App nicht kennen — es gibt
 keine Bankanbindung, und es soll auch keine geben (siehe „Bewusst nicht
 gebaut"). Wer einen will, bucht einmalig einen Anfangsbestand als ganz normale
 Buchung (`source='manual'`); ab dann *ist* die Summe der Kontostand, solange
@@ -915,6 +1045,102 @@ gelesen, egal was man gemeint hat.
 
 Der Ring zeigt eine Periode, die Mitte einen Bestand. Zwei verschiedene Dinge in
 einem Bild sind vertretbar — unbeschriftet wären sie eine Falle.
+
+### Der Kopfblock
+
+Navigation, Kontextzeile, Umschalter, die große Zahl und der Saldoverlauf
+stehen in **einer** farbigen Fläche, die von Fensterkante zu Fensterkante
+läuft. Der Graph gehört dazu und endet bündig an der Unterkante des Blocks; er
+liegt **nicht** über dem Layout. Eine frühere Fassung ließ die Kurve als dünne
+graue Linie über Karten und Text laufen — das war der Fehler, den dieser
+Aufbau behebt.
+
+Der Ausbruch aus der Inhaltsspalte läuft über `margin-inline: calc(50% - 50vw)`
+und ein `.head-inner`, das mit `max-width: 62rem` und `1rem` Polster wieder
+genau auf die 60rem-Kante von `<main>` einrückt. Deshalb steht auf
+`body` ein `overflow-x: clip` — `50vw` zählt die Scrollleiste mit und liefe
+sonst um deren Breite über. `clip` statt `hidden`, weil `hidden` einen
+Scroll-Container erzeugt und `position: sticky` auf anderen Seiten bricht.
+
+Die Navigation steht auf dieser Seite **im** Block. Sie liegt dafür in
+`_nav.html` und wird über den Jinja-Block `nav` gesteuert: base.html rendert
+sie oben in `<main>`, die Auswertung leert den Block und bindet sie selbst im
+Kopf ein. Zwei Kopien der Linkliste wären der klassische Driftfall.
+
+Der Übergang zum Inhalt ist gestaffelt: die Kennzahlen-Karten ragen mit
+`-1.6rem` in die Fläche hinein. Vier Maße hängen dabei aneinander —
+`CURVE_PAD_BOTTOM` (38 %), die Mindesthöhe des Graphen (`10rem`), der Abstand
+der Datumsmarken vom unteren Rand (`2rem`) und eben dieser Überstand. Wer eines
+ändert, prüft die anderen drei: die Marken müssen unter dem Tiefpunkt der
+Kurve und über der Kartenkante bleiben, und auf `10rem` Bauhöhe ist das die
+engste Stelle.
+
+### Die Kurve selbst
+
+Der **kumulierte** Saldo, gefenstert auf die gewählte Periode. Monat → ein
+Punkt je Tag, Jahr → ein Punkt je Monat. Flächendiagramm: die Fläche läuft nach
+unten in die Kopffarbe aus, damit an der Unterkante keine harte Kante steht,
+die Linie ist hell und 3 px stark mit runden Enden. Keine Achsen, kein Gitter,
+keine Y-Achse — nur Kurve, Fläche und Datumsmarken. Sie ist `aria-hidden`; die
+lesbare Fassung steht wie bei jeder anderen Grafik unter „Zahlen als Tabelle".
+
+Endpunkt-Kreis und „Heute"-Fähnchen sind **HTML**, kein SVG: das Bild wird mit
+`preserveAspectRatio="none"` gezogen, und darin würde aus dem Kreis eine
+Ellipse und aus der Schrift verzerrte Schrift. Beide werden über `left`/`top`
+in Prozent platziert — dieselbe 0…100-Skala, die auch der viewBox benutzt.
+„Heute" steht nur in der laufenden Periode dort; auf einem abgeschlossenen
+Monat trägt der letzte Punkt sein eigenes Datum.
+
+`CURVE_INSET_X` hält links und rechts 3 % frei, Linie und Fläche laufen von
+dort waagerecht bis an den Blockrand weiter. Ohne diesen Rand hinge der halbe
+Endpunkt-Kreis außerhalb, und eine Kurve, die exakt an der Kante aufhört, sieht
+abgeschnitten aus statt angeschnitten.
+
+Vier Festlegungen, die man kennen muss:
+
+- **Der erste Punkt ist der Stand *vor* der Periode**, nicht null. Ohne ihn
+  finge jede Kurve bei der ersten Buchung des Monats an und behauptete einen
+  Sprung aus dem Nichts.
+- **Sie endet heute, nicht am Monatsende.** Eine waagerechte Linie über die
+  restlichen zwei Wochen liest sich als „da kommt nichts mehr" statt „das ist
+  noch nicht passiert". `_elapsed_steps()` leitet das aus `elapsed_days` ab.
+- **Ihr letzter Punkt ist `cumulative_cents`** — dieselbe Zahl wie in der
+  Ringmitte. Zwei Elemente derselben Seite mit verschiedenen Zahlen für
+  dieselbe Sache machen beide unbrauchbar. Ein Test hängt daran.
+- **Die Nulllinie wird nur gezeichnet, wenn die Null im Bild liegt.** Eine
+  Grundlinie am unteren Rand, wo in Wahrheit 1.200 € stehen, wäre genau die
+  stille Falschaussage, gegen die diese Seite sonst überall abgesichert ist.
+
+Geometrie kommt fertig aus dem Service (`SaldoCurve.line`/`.area`/`.ticks`,
+viewBox 0…100 in beiden Achsen). Das SVG wird mit `preserveAspectRatio="none"`
+über die Kopfzone gezogen — deshalb `vector-effect="non-scaling-stroke"`, sonst
+wäre die Strichbreite je nach Fensterbreite eine andere. Aus demselben Grund
+holt sich der Farbverlauf seine Farbe über `currentColor` aus dem Stylesheet:
+eine CSS-Variable in einem SVG-*Attribut* (`stop-color="var(…)"`) wird nicht
+aufgelöst.
+
+`build_report()` nimmt für Tests ein `now`; im Betrieb bleibt es leer. „Bis
+heute" steckt in `elapsed_days`, in der Kurvenlänge und im „Heute"-Fähnchen und
+wäre sonst nur an einem echten Kalendertag prüfbar.
+
+### Farbe
+
+Der Kopf ist ein kühler, entsättigter Nachtblau-Verlauf (`--head-top` →
+`--head-bottom`), oben dunkel, nach unten weicher. Der Seitengrund (`--page`)
+ist ein sehr helles Echo derselben Familie, die Karten (`--bg`) liegen weiß
+darauf. Dass `--page` und `--bg` getrennt sind, ist neu — vorher war beides
+dasselbe Weiß.
+
+**Rot und Grün bleiben den Beträgen in den Karten vorbehalten.** Im Kopf ist
+alles weiß bzw. gedämpftes Weiß, auch die große Zahl, wenn sie negativ ist: das
+Vorzeichen steht ohnehin davor. Eine rote Hero-Zahl nähme den Signalfarben
+genau die Bedeutung, für die sie da sind.
+
+Die große Zahl ist `report.saldo_cents`, darunter `saldo_delta_cents` — eine
+eigene Kennzahl neben `expense_delta_cents`. Unter eine Saldo-Zahl die
+*Ausgaben*differenz zu schreiben hieße, auf eine andere Zahl zu zeigen als die,
+unter der sie steht. Die Kachelreihe darunter zeigt deshalb Einnahmen, Ausgaben
+und Ø pro Tag, aber keinen Saldo mehr.
 
 ### Ausgaben sind hier positiv
 
@@ -953,6 +1179,11 @@ Positionen) und „nicht zugeordnet" (Position ohne Betrag). Eine Liste, die
 weniger zeigt als der Ring behauptet, lässt genau die Lücke offen, die man auf
 einer Auswertungsseite sucht.
 
+Genau daran hängt die Regel, dass ein Anteil **immer** auf die Elemente verteilt
+wird, sobald es welche gibt: Ring und Aufschlüsselung ziehen sonst
+unterschiedlich viel ab, und die Differenz landete wortlos im Resteimer „nicht
+zugeordnet" — ein Betrag, der dort etwas ganz anderes bedeutet.
+
 ### Warum der Ring einfarbig verläuft
 
 Nicht Geschmack, gemessen. Gegen die Flächen dieser App bestehen von einer
@@ -983,6 +1214,114 @@ Formatierung von Geld bleibt im Template. Jede Grafik hat ihren Tabellenzwilling
 unter „Zahlen als Tabelle" — die Fassung, die ohne Farbe, ohne Maus und im
 Ausdruck funktioniert.
 
+## Sprachen
+
+Die Oberfläche gibt es auf **Deutsch, Englisch und Spanisch**. Deutsch ist die
+Ausgangssprache: die Sätze in `app/i18n/de.py` sind die ursprünglichen, `en.py`
+und `es.py` sind daraus übersetzt. Wer einen Text ändert, ändert ihn dort
+zuerst und zieht die beiden anderen nach.
+
+Kein gettext, keine `.po`, kein Kompilierschritt — flache Dicts in Python,
+mit dem Code deployt. Derselbe Grund wie beim fehlenden JS-Framework: auf
+diesem Host soll nichts gebaut werden müssen, damit die Seite läuft.
+
+### Übersetzt wird die Oberfläche, nicht die Daten
+
+Die wichtigste Grenze in diesem Kapitel. Kategorien (`Lebensmittel`),
+Warengruppen (`Käse`), Zahlarten (`girocard`) und Händlernamen stehen als
+**Freitext in der Datenbank** — teils in Tabellen, die sich alle Benutzer
+teilen. Sie zu übersetzen hieße, dass derselbe Einkauf je nach eingestellter
+Sprache in zwei verschiedene Ringsegmente fällt und das Wörterbuch zwei
+Einträge für denselben Artikel bekommt.
+
+Deshalb bleiben auch die **Beispiele in Platzhaltern** (`Käse`,
+`BADEJUNGE SCH.`, `Lebensmittel`) in allen Sprachen gleich: ein übersetztes
+Beispiel lädt dazu ein, dasselbe Fach ein zweites Mal unter anderem Namen
+anzulegen. Übersetzt sind nur die Eimer, die die Auswertung *selbst* erfindet —
+„ohne Warengruppe", „Sonstiges", „nicht zugeordnet".
+
+Aus demselben Grund bleiben die **Adressen deutsch** (`/neu`, `/pruefen`,
+`/geteilt`). Sie sind kein Text: übersetzt bräuchte jede Seite drei davon plus
+Umleitungen, und ein Lesezeichen zeigte nach dem Sprachwechsel ins Leere.
+
+### Die Sprache hängt am Konto
+
+`users.language` (Migration 0006, Text mit `server_default 'de'`, kein
+Postgres-Enum — dieselbe Regel wie bei den Statuswerten). Umgestellt wird unter
+`/einstellungen` über `POST /api/me/language`, angelegt wahlweise gleich mit
+`python -m app.users add lucas --language es`.
+
+**Kein Cookie und keine Browsereinstellung**, mit genau zwei Ausnahmen: die
+Anmeldeseite und die 401 der API. Dort gibt es noch kein Konto, also entscheidet
+`Accept-Language` (`i18n.negotiate`). Überall sonst würde ein Header die Wahl
+des Benutzers überstimmen, und die Oberfläche spränge um, sobald dieselbe Person
+den Browser wechselt.
+
+Beim **Lesen** ist `normalize()` tolerant und fällt still auf Deutsch zurück —
+ein kaputter Wert in einer alten Zeile darf keine Seite abräumen. Beim
+**Schreiben** wird hart geprüft: eine Auswahl, die stumm etwas anderes
+speichert, als sie anzeigt, ist schlimmer als eine Fehlermeldung.
+
+### Zahlen, Datum und die eine Formattabelle
+
+`NUMBER_FORMATS` in `app/i18n/__init__.py` ist die einzige Quelle für Trenn- und
+Dezimalzeichen. `app/money.py` liest sie, und base.html reicht sie als
+`window.I18N.format` an JS weiter — deshalb ist das Einlesen eines Betrags im
+Browser immer die Umkehrung der Anzeige auf dem Server. Auf einer englischen
+Oberfläche tippt man `1,234.56`; mit einer festen deutschen Lesart würde daraus
+lautlos 123.456,00 €.
+
+Kein `locale.setlocale` (prozessweit, in einem async-Server ein Schalter mit
+Fernwirkung) und kein `babel` (30 MB auf der Platte, die hier der Engpass ist).
+Monatsnamen stehen als Katalogschlüssel und **nicht** über `strftime("%b")`:
+das zöge sie aus der LC_TIME des Prozesses, und die steht im Container auf `C`.
+
+Das Datum ist im Englischen und Spanischen bewusst kein `08/09/2026` — das liest
+sich je nach Herkunft als 8. September oder als 9. August, und in einer
+Buchungsliste ist das die Verwechslung, die niemand bemerkt. Deshalb steht dort
+der Monatsname (`Aug 9, 2026`, `9 ago 2026`). Uhrzeiten bleiben in allen drei
+Sprachen 24-stündig; sie stehen ausnahmslos in Tabellen und tragen ein „UTC"
+daneben.
+
+### Wo die Sprache herkommt
+
+| Schicht | Weg |
+| ------------------ | ------------------------------------------------------ |
+| HTML-Seiten | `_context()` setzt `lang`; `t()` und alle Formatfilter sind `@pass_context` und holen sie von dort. Es gibt keinen Aufrufweg ohne Sprache. |
+| Auswertung | reist in `Period.lang` mit — jedes Aggregat bekommt ohnehin die Periode |
+| API-Fehler | `CurrentLanguage`, eine eigene Dependency |
+| JS | `window.I18N`, serverseitig gerendert, nur der Teil unter `js.` |
+
+`CurrentLanguage` ist **nicht** dasselbe wie `user.language` im Handler, und der
+Unterschied ist ein echter Fehler gewesen: ein `session.rollback()` — etwa nach
+der IntegrityError beim doppelten Teilen — lässt alle geladenen Objekte
+verfallen, und der nächste Attributzugriff will nachladen. In einer
+async-Session ist ein implizites Nachladen ein `MissingGreenlet` statt eines
+Wertes, ausgerechnet in dem Zweig, der die Fehlermeldung baut. Dependencies
+laufen vor dem Handler, also solange die Zeile frisch ist; danach ist es ein
+`str`.
+
+Fachliche Ausnahmen tragen deshalb einen **Katalogschlüssel statt eines
+fertigen Satzes** (`ShareError`, `SumMismatch`, `ClassifierUnavailable`).
+`str(exc)` bleibt trotzdem deutsch — das ist die Fassung fürs Log, und die soll
+nicht davon abhängen, wer gerade angemeldet war.
+
+### Was die Tests festhalten
+
+`tests/test_i18n.py`. Eine fehlende Übersetzung sieht auf einer deutschen
+Oberfläche völlig richtig aus, deshalb prüft das Modul vor allem
+Vollständigkeit: gleiche Schlüsselmengen in allen drei Katalogen, gleiche
+Platzhalter je Schlüssel, `.one` nie ohne `.other`, jeder im Template benutzte
+Schlüssel existiert, und jede Seite rendert in jeder Sprache.
+
+Zwei Kleinigkeiten, die daran hängen:
+
+- Ein Schlüssel darf nicht auf `.other` enden, ohne die Mehrzahl von etwas zu
+  sein — deshalb heißt der Sammelposten der Auswertung `report.other_bucket`.
+- Jinja parst `{{ … }}` auch in einem JS-Kommentar. Ein Beispiel-Ausdruck in
+  einem Kommentar innerhalb `<script>` bricht die Seite mit
+  `TemplateSyntaxError`.
+
 ## Befehle
 
 Alles läuft über Docker Compose. Der LXC-Host braucht kein Python.
@@ -1012,6 +1351,7 @@ cd tools/ocr-bakeoff && ./run.sh doctr && python3 compare.py
 
 # Benutzer (es gibt keine Registrierungsseite)
 docker compose exec api python -m app.users add lucas
+docker compose exec api python -m app.users add maria --language es
 docker compose exec api python -m app.users list
 docker compose exec api python -m app.users passwd lucas
 docker compose exec api python -m app.users token lucas --rotate
@@ -1069,6 +1409,16 @@ Benutzer-ID vom Gegenüber.
 > **Mehrbenutzer und geteilte Kosten standen hier einmal auf der Liste.** Das
 > ist seit August 2026 überholt — beides ist gebaut, siehe „Auth" und
 > „Geteilte Kosten". Was bleibt, ist die Grenze: geteilt wird ein *Schuldposten*
-> neben der Buchung, keine gemeinsame Kasse. Es gibt keine Buchung, die zwei
-> Leuten gehört, und das soll auch so bleiben — sonst ist als Nächstes zu
-> klären, wer sie ändern darf und wessen Auswertung sie zählt.
+> neben der Buchung, keine gemeinsame Kasse. Es gibt **keine Buchung, die zwei
+> Leuten gehört**, und das soll auch so bleiben. Dass beide Seiten sie seit
+> August 2026 in ihrer Liste sehen, ändert daran nichts: die Zeile beim
+> Gegenpart ist eine Ableitung aus dem Anteil, kein zweiter Datensatz. Wer
+> daraus eine echte Buchung machen will, muss vorher beantworten, wer sie
+> ändern darf, wessen Beleg daran hängt und was beim Löschen mit der anderen
+> Hälfte passiert.
+
+Ebenfalls bewusst offen geblieben, obwohl die Elementteilung danach aussieht:
+**ein Anteil je Person und Buchung.** Wer nachträglich weitere Elemente mit
+derselben Person teilen will, nimmt die Teilung zurück und teilt neu. Ein
+zweiter Anteil daneben wäre der Fall, in dem niemand mehr sagen kann, ob eine
+Buchung nun zu 50 % oder zu 120 % abgegeben ist.

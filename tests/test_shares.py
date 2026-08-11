@@ -8,12 +8,14 @@ prüft fast jeder Test hier beide Seiten.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 
 from app.models.share import MODE_EVEN, MODE_FULL, MODE_REVERSE
 from app.services import shares as share_service
-from tests.conftest import AUTH, OTHER_AUTH
+from tests.conftest import AUTH, OTHER_AUTH, owner_id
 
 
 def _payload(**overrides) -> dict:
@@ -354,15 +356,21 @@ async def test_buchungsliste_bietet_den_teilen_knopf_und_den_dialog(
     assert '<dialog id="teilen"' in page
 
 
-async def test_geteilte_buchung_bekommt_keinen_zweiten_knopf(
+async def test_geteilte_buchung_zeigt_marke_und_behaelt_den_knopf(
     web_client: AsyncClient,
 ) -> None:
-    """Was geteilt ist, zeigt das statt eines Knopfs, der nur 409 liefern kann."""
+    """Geteilt heißt sichtbar, aber nicht abgeschlossen.
+
+    Der Knopf bleibt, seit ein Anteil sich auf einzelne Elemente beziehen kann:
+    den Wein mit dem einen teilen und den Rest mit jemand anderem ist genau der
+    Fall, für den die Elementauswahl da ist. Ein zweiter Anteil **mit derselben
+    Person** läuft weiterhin in die 409 des Unique-Constraints.
+    """
     share = await _teile(web_client)
 
     page = (await web_client.get("/buchungen")).text
 
-    assert f'data-share="{share["transaction_id"]}"' not in page
+    assert f'data-share="{share["transaction_id"]}"' in page
     assert "geteilt</a>" in page
 
 
@@ -375,3 +383,184 @@ async def test_einstellungen_zeigen_die_benutzer_id(web_client: AsyncClient) -> 
     assert me["public_id"] in page
     # … der Token nicht: den holt die Seite erst auf Klick von /api/me.
     assert me["api_token"] not in page
+
+
+# --------------------------------------------------------------------------- #
+# Elemente einzeln teilen
+# --------------------------------------------------------------------------- #
+
+
+async def _mit_elementen(client: AsyncClient, items: list[tuple[str, int]]) -> dict:
+    """Eine Buchung mit Elementen. Die Summe muss auf den Betrag aufgehen."""
+    return (
+        await client.post(
+            "/api/expenses",
+            json=_payload(
+                amount_cents=sum(cents for _, cents in items),
+                line_items=[
+                    {"name": name, "total_cents": cents} for name, cents in items
+                ],
+            ),
+            headers=AUTH,
+        )
+    ).json()
+
+
+async def test_nur_ein_element_teilen(client: AsyncClient) -> None:
+    """Der Anteil rechnet über die Auswahl, nicht über die ganze Buchung."""
+    _, andere = await _ids(client)
+    tx = await _mit_elementen(client, [("Wein", -1200), ("Brot", -300)])
+    wein = next(i for i in tx["line_items"] if i["name"] == "Wein")
+
+    res = await client.post(
+        f"/api/expenses/{tx['id']}/share",
+        json={
+            "counterpart_public_id": andere,
+            "mode": MODE_EVEN,
+            "line_item_ids": [wein["id"]],
+        },
+        headers=AUTH,
+    )
+
+    assert res.status_code == 201, res.text
+    # Die Hälfte von 12,00 EUR — das Brot bleibt außen vor.
+    assert res.json()["amount_cents"] == 600
+    assert res.json()["item_count"] == 1
+
+
+async def test_fremdes_element_wird_abgelehnt(client: AsyncClient) -> None:
+    """Eine Element-ID aus einer anderen Buchung ist kein gültiger Anteil."""
+    _, andere = await _ids(client)
+    eine = await _mit_elementen(client, [("Wein", -1200)])
+    andere_buchung = await _mit_elementen(client, [("Brot", -300)])
+
+    res = await client.post(
+        f"/api/expenses/{eine['id']}/share",
+        json={
+            "counterpart_public_id": andere,
+            "line_item_ids": [andere_buchung["line_items"][0]["id"]],
+        },
+        headers=AUTH,
+    )
+
+    assert res.status_code == 409
+
+
+async def test_ganze_buchung_verteilt_sich_trotzdem_auf_die_elemente(
+    client: AsyncClient, session
+) -> None:
+    """Ohne Auswahl ist die Buchung gemeint — aufgeschlüsselt wird sie trotzdem.
+
+    Sonst fehlte der Warengruppen-Aufschlüsselung der Auswertung genau der
+    abgegebene Betrag, und die Liste zeigte mehr, als der Ring behauptet.
+    """
+    _, andere = await _ids(client)
+    tx = await _mit_elementen(client, [("Wein", -1200), ("Brot", -300)])
+
+    res = await client.post(
+        f"/api/expenses/{tx['id']}/share",
+        json={"counterpart_public_id": andere, "mode": MODE_EVEN},
+        headers=AUTH,
+    )
+
+    assert res.json()["item_count"] == 2
+    share = await share_service.find_for_user(
+        session, uuid.UUID(res.json()["id"]), await owner_id(session)
+    )
+    assert sum(i.amount_cents for i in share.items) == share.amount_cents == 750
+
+
+@pytest.mark.parametrize(
+    ("total", "gewichte", "erwartet"),
+    [
+        (750, [1200, 300], [600, 150]),
+        # Ein Cent bleibt übrig und geht an die größte Zeile.
+        (100, [1, 1, 1], [34, 33, 33]),
+        # Negativ (Modus „Ich schulde") verteilt sich genauso.
+        (-750, [1200, 300], [-600, -150]),
+        (7, [0, 0], [7, 0]),
+    ],
+)
+def test_verteilung_verliert_keinen_cent(
+    total: int, gewichte: list[int], erwartet: list[int]
+) -> None:
+    verteilt = share_service.distribute(total, gewichte)
+    assert verteilt == erwartet
+    assert sum(verteilt) == total
+
+
+# --------------------------------------------------------------------------- #
+# Die Buchung landet auf beiden Seiten
+# --------------------------------------------------------------------------- #
+
+
+async def _sitzung(client: AsyncClient, handle: str) -> AsyncClient:
+    """Ein zweiter Browser-Client, angemeldet als jemand anderes."""
+    from app.db.session import get_sessionmaker
+    from app.services import sessions as session_service
+    from app.services import users as user_service
+
+    async with get_sessionmaker()() as s:
+        user = await user_service.by_handle(s, handle)
+        raw = await session_service.create(s, user, user_agent="pytest")
+
+    client.cookies.set(session_service.COOKIE_NAME, raw)
+    return client
+
+
+async def test_teilen_kuerzt_die_eigene_ausgabe(web_client: AsyncClient) -> None:
+    """Wer 20 EUR auslegt und die Hälfte teilt, hat 10 EUR ausgegeben."""
+    await _teile(web_client, MODE_EVEN, cents=-2000)
+
+    page = (await web_client.get("/buchungen")).text
+
+    assert "-10,00 EUR" in page
+    # Der volle Betrag bleibt als Kontext daneben stehen.
+    assert "20,00 EUR" in page
+
+
+async def test_gegenpart_sieht_den_posten_in_seiner_buchungsliste(
+    client: AsyncClient, other_user
+) -> None:
+    """Der Kern des Ganzen: geteilt heißt, es steht beim anderen in der Liste."""
+    await _teile(client, MODE_EVEN, cents=-2000)
+
+    fremd = await _sitzung(client, other_user.handle)
+    page = (await fremd.get("/buchungen")).text
+
+    assert "Rewe" in page
+    assert "-10,00 EUR" in page
+
+
+async def test_gegenpart_sieht_nur_die_geteilten_elemente(
+    client: AsyncClient, other_user
+) -> None:
+    """Drei von acht geteilt heißt: der andere sieht drei, nicht acht."""
+    _, andere = await _ids(client)
+    tx = await _mit_elementen(client, [("Wein", -1200), ("Brot", -300)])
+    wein = next(i for i in tx["line_items"] if i["name"] == "Wein")
+
+    await client.post(
+        f"/api/expenses/{tx['id']}/share",
+        json={"counterpart_public_id": andere, "line_item_ids": [wein["id"]]},
+        headers=AUTH,
+    )
+
+    fremd = await _sitzung(client, other_user.handle)
+    page = (await fremd.get("/buchungen")).text
+
+    assert "Wein" in page
+    assert "Brot" not in page
+
+
+async def test_zuruecknehmen_raeumt_die_zeile_beim_anderen_weg(
+    client: AsyncClient, other_user
+) -> None:
+    """Die Zeile ist eine Ableitung, keine zweite Buchung."""
+    share = await _teile(client, MODE_EVEN, cents=-2000)
+    await client.delete(f"/api/shares/{share['id']}", headers=AUTH)
+
+    fremd = await _sitzung(client, other_user.handle)
+    page = (await fremd.get("/buchungen")).text
+
+    assert "Rewe" not in page

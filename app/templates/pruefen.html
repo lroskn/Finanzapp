@@ -1,15 +1,14 @@
 {% extends "base.html" %}
 
-{% block title %}Prüfen{% endblock %}
+{% block title %}{{ t('review.title') }}{% endblock %}
 
 {% block content %}
-  <h1>Prüfen</h1>
+  <h1>{{ t('review.title') }}</h1>
   <p class="sub">
     {% if attachments %}
-      {{ attachments|length }} Beleg(e) ohne Buchung. Was das OCR unsicher fand,
-      steht oben.
+      {{ t('review.subtitle', count=attachments|length) }}
     {% else %}
-      Nichts offen — jeder hochgeladene Beleg ist gebucht.
+      {{ t('review.nothing_open') }}
     {% endif %}
   </p>
 
@@ -18,10 +17,10 @@
       <table class="queue">
         <thead>
           <tr>
-            <th>Hochgeladen</th>
-            <th>Beleg</th>
-            <th>Status</th>
-            <th>Bild</th>
+            <th>{{ t('review.uploaded') }}</th>
+            <th>{{ t('review.receipt') }}</th>
+            <th>{{ t('review.status') }}</th>
+            <th>{{ t('review.image') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -29,15 +28,15 @@
             <tr>
               {# created_at ist UTC; Anzeige ist Sache des Templates. #}
               <td class="date">
-                <a href="/pruefen/{{ a.id }}">{{ a.created_at.strftime("%d.%m.%Y %H:%M") }}</a>
+                <a href="/pruefen/{{ a.id }}">{{ a.created_at | zeitpunkt }}</a>
               </td>
               <td><a href="/pruefen/{{ a.id }}"><code>{{ a.sha256[:12] }}…</code></a></td>
               <td><span class="tag">{{ a.ocr_status }}</span></td>
               <td>
                 {% if a.file_present %}
-                  vorhanden
+                  {{ t('review.image_present') }}
                 {% else %}
-                  <span class="neg">geräumt</span>
+                  <span class="neg">{{ t('review.image_purged') }}</span>
                 {% endif %}
               </td>
             </tr>
@@ -46,10 +45,12 @@
       </table>
     </div>
   {% else %}
-    <p class="empty">Nichts zu prüfen — <a href="/neu">Beleg hochladen</a>.</p>
+    <p class="empty">
+      {{ t('review.empty') }} <a href="/neu">{{ t('review.empty_link') }}</a>.
+    </p>
   {% endif %}
 
   <footer>
-    Zeiten in UTC · Ein Beleg verlässt diese Liste, sobald er gebucht ist
+    {{ t('common.footer_utc') }} · {{ t('review.footer') }}
   </footer>
 {% endblock %}

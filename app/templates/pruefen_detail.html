@@ -1,23 +1,23 @@
 {% extends "base.html" %}
 
-{% block title %}Beleg prüfen{% endblock %}
+{% block title %}{{ t('review_detail.title') }}{% endblock %}
 
 {% block content %}
-  <h1>Beleg prüfen</h1>
+  <h1>{{ t('review_detail.title') }}</h1>
   <p class="sub">
     <code>{{ attachment.sha256[:16] }}…</code> ·
-    hochgeladen {{ attachment.created_at.strftime("%d.%m.%Y %H:%M") }} UTC ·
+    {{ t('review_detail.uploaded_at', datetime=attachment.created_at | zeitpunkt) }} ·
     <span class="tag">{{ attachment.ocr_status }}</span>
   </p>
 
   {% if booked %}
     {# Schon gebucht: kein Formular anbieten, das nur 200 statt 201 liefern würde. #}
     <div class="msg ok">
-      Dieser Beleg ist bereits gebucht:
-      {{ booked.amount_cents | cents(booked.currency) }} bei
-      {{ booked.merchant or "—" }},
-      {{ booked.booked_at.strftime("%d.%m.%Y %H:%M") }} UTC.
-      <a href="/buchungen">Zur Übersicht</a>
+      {{ t('review_detail.already_booked',
+            amount=booked.amount_cents | cents(booked.currency),
+            merchant=booked.merchant or "—",
+            datetime=booked.booked_at | zeitpunkt) }}
+      <a href="/buchungen">{{ t('review_detail.to_overview') }}</a>
     </div>
   {% endif %}
 
@@ -25,22 +25,25 @@
   <div class="split">
     <div class="beleg">
       <div class="frame" id="frame">
-        <img id="beleg-img" alt="Belegbild" hidden>
+        <img id="beleg-img" alt="{{ t('review_detail.image_alt') }}" hidden>
       </div>
-      <p class="hint" id="beleg-msg">Bild wird geladen…</p>
+      <p class="hint" id="beleg-msg">{{ t('review_detail.image_loading') }}</p>
     </div>
 
     <form id="booking-form" autocomplete="off" {% if booked %}hidden{% endif %}>
       <fieldset>
-        <legend>Beleg</legend>
+        <legend>{{ t('review.receipt') }}</legend>
 
         <div class="row">
           <label>
-            Händler
-            <input type="text" id="merchant" required placeholder="Rewe">
+            {{ t('common.merchant') }}
+            <input type="text" id="merchant" required placeholder="{{ t('example.merchant') }}">
           </label>
           <label>
-            Zahlart
+            {{ t('common.payment_method') }}
+            {# Werte, keine Beschriftung: sie landen in
+               transactions.payment_method und wären übersetzt zwei Werte für
+               dieselbe Karte. Siehe erfassen.html. #}
             <select id="payment_method" required>
               <option value="girocard">girocard</option>
               <option value="Bargeld">Bargeld</option>
@@ -53,46 +56,47 @@
 
         <div class="row">
           <label>
-            Belegsumme in Euro
-            <input type="text" id="amount" inputmode="decimal" required placeholder="78,40">
-            <span class="hint">Die gedruckte SUMME, ohne Vorzeichen.</span>
+            {{ t('review_detail.total_label') }}
+            <input type="text" id="amount" inputmode="decimal" required
+                   placeholder="{{ t('example.receipt_total') }}">
+            <span class="hint">{{ t('review_detail.total_hint') }}</span>
           </label>
           <label>
-            Zeitpunkt laut Beleg
+            {{ t('review_detail.booked_at') }}
             <input type="datetime-local" id="booked_at">
-            <span class="hint">Ortszeit, wird nach UTC umgerechnet.</span>
+            <span class="hint">{{ t('review_detail.booked_at_hint') }}</span>
           </label>
         </div>
 
         <label>
-          Kategorie
-          <input type="text" id="category" list="kategorien" placeholder="Lebensmittel">
-          <span class="hint">Gilt für den <em>ganzen</em> Beleg und steht später in
-            der Buchungsliste. Was die einzelne Bonzeile ist, ist ihre Warengruppe
-            — die Spalte unten. Wird aus dem Händler vorgeschlagen, solange das
-            Feld leer ist.</span>
+          {{ t('common.category') }}
+          <input type="text" id="category" list="kategorien"
+                 placeholder="{{ t('example.category') }}">
+          <span class="hint">{{ t('review_detail.category_hint_html') | safe }}</span>
         </label>
 
-        <div class="seg" role="group" aria-label="Vorzeichen">
-          <button type="button" id="sign-out" aria-pressed="true">Ausgabe</button>
-          <button type="button" id="sign-in" aria-pressed="false">Erstattung</button>
+        <div class="seg" role="group" aria-label="{{ t('common.sign_group') }}">
+          <button type="button" id="sign-out" aria-pressed="true">{{ t('common.expense') }}</button>
+          <button type="button" id="sign-in" aria-pressed="false">{{ t('common.refund') }}</button>
         </div>
       </fieldset>
 
       <fieldset>
-        <legend>Elemente</legend>
+        <legend>{{ t('review_detail.legend_items') }}</legend>
 
         <div class="scroll">
           <table class="items">
             <thead>
               <tr>
-                <th>Bezeichnung vom Beleg</th>
-                <th>Warengruppe</th>
-                <th class="tight">Menge</th>
-                <th class="tight">Einzel €</th>
-                <th class="tight">Summe €</th>
-                <th class="tight" title="Gutschrift: Pfandrückgabe, Rabatt, Coupon">Gut</th>
-                <th class="tight" title="Diese Zuordnung ins Wörterbuch übernehmen">Wb</th>
+                <th>{{ t('common.receipt_name') }}</th>
+                <th>{{ t('common.group') }}</th>
+                <th class="tight">{{ t('common.qty') }}</th>
+                <th class="tight">{{ t('review_detail.unit_currency') }}</th>
+                <th class="tight">{{ t('review_detail.total_currency') }}</th>
+                <th class="tight" title="{{ t('review_detail.credit_title') }}">
+                  {{ t('review_detail.credit_short') }}</th>
+                <th class="tight" title="{{ t('review_detail.learn_title') }}">
+                  {{ t('review_detail.learn_short') }}</th>
                 <th class="tight"></th>
               </tr>
             </thead>
@@ -101,32 +105,33 @@
         </div>
 
         <div class="toolbar">
-          <button type="button" id="add-row">Element hinzufügen</button>
-          <button type="button" id="add-rest">Restbetrag als eigenes Element</button>
-          <button type="button" id="reload-ocr" title="Verwirft die Tabelle und übernimmt den Vorschlag aus dem Belegbild neu">
-            Vorschlag neu laden
+          <button type="button" id="add-row">{{ t('review_detail.add_row') }}</button>
+          <button type="button" id="add-rest">{{ t('review_detail.add_rest') }}</button>
+          <button type="button" id="reload-ocr" title="{{ t('review_detail.reload_ocr_title') }}">
+            {{ t('review_detail.reload_ocr') }}
           </button>
-          <button type="button" id="classify" title="Schickt die Bezeichnungen ohne Warengruppe an das Sprachmodell. Es kommen Vorschläge zurück, keine gesetzten Warengruppen.">
-            Unbekannte einsortieren
+          <button type="button" id="classify" title="{{ t('review_detail.classify_title') }}">
+            {{ t('review_detail.classify') }}
           </button>
         </div>
 
         <p class="hint" id="ocr-hint" hidden></p>
 
+        {# Die Nullbeträge stehen als gerenderter Wert im Markup und nicht als
+           „0,00 €" im Quelltext: sonst zeigte die Zeile bis zum ersten
+           recalc() die deutsche Schreibweise, auch auf einer englischen Seite. #}
         <div class="totals" id="totals">
-          <span>Elemente: <strong id="sum-items">0,00 €</strong></span>
-          <span>Beleg: <strong id="sum-receipt">0,00 €</strong></span>
+          <span>{{ t('review_detail.sum_items') }}
+            <strong id="sum-items">{{ 0 | cents }}</strong></span>
+          <span>{{ t('review_detail.sum_receipt') }}
+            <strong id="sum-receipt">{{ 0 | cents }}</strong></span>
           <span id="sum-diff"></span>
         </div>
 
-        <p class="hint">
-          Elemente sind freiwillig — ohne sie wird nur die Belegsumme gebucht.
-          Gibst du welche an, müssen sie exakt aufgehen; ein vergessenes Element
-          fällt so hier auf und nicht Monate später in einer Auswertung.
-        </p>
+        <p class="hint">{{ t('review_detail.items_hint') }}</p>
       </fieldset>
 
-      <button type="submit" id="submit">Beleg buchen</button>
+      <button type="submit" id="submit">{{ t('review_detail.submit') }}</button>
       <div id="msg" hidden></div>
       <p class="hint" id="draft-hint" hidden></p>
     </form>
@@ -149,12 +154,23 @@
   "use strict";
 
   const A = window.App;
+  const T = window.I18N.t;
+  const FMT = window.I18N.format;
   const $ = (id) => document.getElementById(id);
 
   const ATTACHMENT_ID = {{ attachment.id | string | tojson }};
   const ALREADY_BOOKED = {{ (booked is not none) | tojson }};
   const DRAFT_KEY = `pruefen:${ATTACHMENT_ID}`;
   const MERCHANT_CATEGORIES = {{ merchant_categories | tojson }};
+
+  /* Die zwei Platzhalter der Zeilenvorlage. Sie kommen als Konstante herein,
+     weil die Zeile weiter unten in JS gebaut wird und ein Jinja-Ausdruck
+     mitten in einem JS-Template-String schlecht zu lesen wäre.
+
+     Ihr Inhalt bleibt in allen Sprachen gleich: sie zeigen eine Bonzeile und
+     eine Warengruppe, also Daten aus dem geteilten Wörterbuch. */
+  const EXAMPLE_RAW_NAME = {{ t('example.raw_name') | tojson }};
+  const EXAMPLE_GROUP = {{ t('example.group') | tojson }};
 
   /* ---------- Belegbild ------------------------------------------------ */
 
@@ -179,7 +195,7 @@
       img.hidden = false;
       $("beleg-msg").hidden = true;
     } catch (err) {
-      $("beleg-msg").textContent = `Bild nicht ladbar: ${err.message}`;
+      $("beleg-msg").textContent = T("image_not_loadable", { message: err.message });
     }
   }
 
@@ -223,8 +239,7 @@
      davon abdriften. Die API liefert deshalb `name_uncertain` fertig. */
   function markUnsure(input) {
     input.classList.add("unsure");
-    input.title = "Diese Bezeichnung hat die Erkennung unsicher gelesen — bitte "
-                + "gegen den Bon prüfen, bevor sie ins Wörterbuch wandert.";
+    input.title = T("name_unsure_title");
   }
 
   function clearUnsure(input) {
@@ -237,16 +252,16 @@
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>
-        <input type="text" class="f-name" placeholder="BADEJUNGE SCH.">
+        <input type="text" class="f-name" placeholder="${EXAMPLE_RAW_NAME}">
         <div class="chips" hidden></div>
       </td>
-      <td><input type="text" class="f-category" list="warengruppen" placeholder="Käse"></td>
+      <td><input type="text" class="f-category" list="warengruppen" placeholder="${EXAMPLE_GROUP}"></td>
       <td class="tight"><input type="text" class="f-qty num" size="4" inputmode="decimal"></td>
       <td class="tight"><input type="text" class="f-unit num" size="6" inputmode="decimal"></td>
       <td class="tight"><input type="text" class="f-total num" size="7" inputmode="decimal"></td>
       <td class="tight"><input type="checkbox" class="f-credit" style="width:auto"></td>
       <td class="tight"><input type="checkbox" class="f-learn" style="width:auto"></td>
-      <td class="tight"><button type="button" class="icon-btn f-del" title="Zeile entfernen">✕</button></td>`;
+      <td class="tight"><button type="button" class="icon-btn f-del" title="${T("remove_row")}">✕</button></td>`;
     $("items").appendChild(tr);
 
     const f = rowFields(tr);
@@ -262,7 +277,9 @@
     // Summe aus Menge × Einzelpreis, solange niemand sie selbst getippt hat.
     const autofill = () => {
       if (f.total.dataset.manual === "1") return;
-      const qty = Number(String(f.qty.value).replace(",", "."));
+      // Das Mengenfeld trägt dasselbe Dezimalzeichen wie alles andere auf der
+      // Seite; Number() versteht nur den Punkt.
+      const qty = Number(String(f.qty.value).split(FMT.decimal).join("."));
       if (!f.qty.value || !f.unit.value || !Number.isFinite(qty)) return;
       try {
         f.total.value = A.centsToInput(Math.round(qty * A.eurosToCents(f.unit.value)));
@@ -400,13 +417,13 @@
 
     if (receipt === null || filled === 0) {
       box.className = "totals";
-      diff.textContent = filled === 0 ? "keine Elemente" : "";
+      diff.textContent = filled === 0 ? T("no_items") : "";
     } else if (sum === receipt) {
       box.className = "totals ok";
-      diff.textContent = "geht auf";
+      diff.textContent = T("sums_up");
     } else {
       box.className = "totals off";
-      diff.textContent = `Differenz ${A.formatCents(sum - receipt)}`;
+      diff.textContent = T("difference", { amount: A.formatCents(sum - receipt) });
     }
     saveDraft();
   }
@@ -424,7 +441,7 @@
     const rest = receipt - sum;
     if (rest === 0) return;
     addRow({
-      name: "Restbetrag",
+      name: T("rest_item"),
       total: A.centsToInput(rest),
       credit: rest > 0,
     });
@@ -465,8 +482,9 @@
 
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     $("draft-hint").hidden = false;
-    $("draft-hint").textContent =
-      `Zwischenstand in diesem Browser gesichert (${new Date().toLocaleTimeString("de-DE")}).`;
+    $("draft-hint").textContent = T("draft_saved", {
+      time: new Date().toLocaleTimeString(FMT.lang),
+    });
   }
 
   function restoreDraft() {
@@ -522,8 +540,8 @@
     const msg = $("msg");
 
     const receipt = receiptCents();
-    if (receipt === null) return A.show(msg, "Belegsumme fehlt oder ist unlesbar.", false);
-    if (receipt === 0) return A.show(msg, "Belegsumme ist 0.", false);
+    if (receipt === null) return A.show(msg, T("total_missing"), false);
+    if (receipt === 0) return A.show(msg, T("total_zero"), false);
 
     const items = [];
     const toLearn = [];
@@ -533,7 +551,7 @@
       const name = f.name.value.trim();
       if (cents === null && !name) continue;      // leere Zeile, ignorieren
       if (cents === null) {
-        return A.show(msg, `Element ${i + 1} (${name}) hat keine lesbare Summe.`, false);
+        return A.show(msg, T("item_no_total", { index: i + 1, name }), false);
       }
       const category = f.category.value.trim() || null;
       items.push({ name: name || null, category, total_cents: cents, position: i });
@@ -544,9 +562,11 @@
     // Roundtrip und sagt es an der Stelle, an der man es korrigieren kann.
     const sum = items.reduce((acc, it) => acc + it.total_cents, 0);
     if (items.length && sum !== receipt) {
-      return A.show(msg,
-        `Elemente ergeben ${A.formatCents(sum)}, der Beleg lautet über ` +
-        `${A.formatCents(receipt)}. Differenz ${A.formatCents(sum - receipt)}.`, false);
+      return A.show(msg, T("items_mismatch", {
+        items: A.formatCents(sum),
+        receipt: A.formatCents(receipt),
+        difference: A.formatCents(sum - receipt),
+      }), false);
     }
 
     const payload = {
@@ -580,16 +600,17 @@
       const failed = learned.filter((r) => r.status === "rejected").length;
 
       localStorage.removeItem(DRAFT_KEY);
-      const t = await res.json();
-      const again = res.status === 200 ? " (war schon gebucht)" : "";
-      const wb = toLearn.length
-        ? ` ${toLearn.length - failed} Wörterbucheintrag/-einträge gespeichert.` : "";
-      A.show(msg, `${A.formatCents(t.amount_cents, t.currency)} gebucht${again}.${wb}` +
-                  ` Weiter zur Warteschlange…`, true);
+      const created = await res.json();
+      const learnedCount = toLearn.length - failed;
+      A.show(msg, T("booked", {
+        amount: A.formatCents(created.amount_cents, created.currency),
+        again: res.status === 200 ? T("again_booked") : "",
+        learned: toLearn.length ? T("learned", { count: learnedCount }) : "",
+      }), true);
       $("submit").disabled = true;
       setTimeout(() => { window.location.href = "/pruefen"; }, 1200);
     } catch (err) {
-      A.show(msg, `Netzwerkfehler: ${err.message}`, false);
+      A.show(msg, T("network_error", { message: err.message }), false);
       btn.disabled = false;
     }
   });
@@ -618,15 +639,18 @@
       }
       data = await res.json();
     } catch (err) {
-      if (!silent) { hint.hidden = false; hint.textContent = `Vorschlag nicht ladbar: ${err.message}`; }
+      if (!silent) {
+        hint.hidden = false;
+        hint.textContent = T("proposal_not_loadable", { message: err.message });
+      }
       return false;
     }
 
     if (!data.parsed || !data.lines.length) {
       hint.hidden = false;
       hint.textContent = data.parsed
-        ? "Im Belegbild wurden keine Elemente erkannt — bitte von Hand erfassen."
-        : `Für diesen Beleg liegt kein OCR-Ergebnis vor (Status ${data.ocr_status}).`;
+        ? T("no_lines")
+        : T("no_ocr", { status: data.ocr_status });
       return false;
     }
 
@@ -646,7 +670,7 @@
     for (const line of data.lines) {
       const tr = addRow({
         name: line.raw_name,
-        qty: line.qty === null ? "" : String(line.qty).replace(".", ","),
+        qty: line.qty === null ? "" : String(line.qty).replace(".", FMT.decimal),
         unit: line.unit_price_cents === null ? "" : A.centsToInput(line.unit_price_cents),
         total: A.centsToInput(line.total_cents),
         credit: line.credit,
@@ -660,18 +684,11 @@
 
     restoring = false;
 
-    const anzahl = data.lines.length;
-    const teile = [
-      `${anzahl} Element${anzahl === 1 ? "" : "e"} aus dem Belegbild übernommen`,
-    ];
-    if (data.merchant) teile.push(`Händler „${data.merchant}"`);
+    const teile = [T("lines_taken", { count: data.lines.length })];
+    if (data.merchant) teile.push(T("merchant_taken", { merchant: data.merchant }));
     const unsicher = data.lines.filter((l) => l.name_uncertain).length;
-    if (unsicher) {
-      teile.push(`${unsicher} Bezeichnung(en) unsicher gelesen — rot markiert`);
-    }
-    if (!data.total_confident) {
-      teile.push("die erkannte Belegsumme geht nicht auf — bitte Summe und Zeilen prüfen");
-    }
+    if (unsicher) teile.push(T("names_unsure", { count: unsicher }));
+    if (!data.total_confident) teile.push(T("total_not_confident"));
     hint.hidden = false;
     hint.textContent = `${teile.join(" · ")}.`;
 
@@ -697,14 +714,14 @@
     });
     if (!offen.length) {
       hint.hidden = false;
-      hint.textContent = "Kein Element ohne Warengruppe — nichts einzusortieren.";
+      hint.textContent = T("nothing_to_classify");
       return;
     }
 
     const btn = $("classify");
     btn.disabled = true;
     hint.hidden = false;
-    hint.textContent = `${offen.length} Bezeichnungen werden eingeordnet…`;
+    hint.textContent = T("classifying", { count: offen.length });
 
     try {
       const res = await A.api("/api/aliases/classify", {
@@ -728,12 +745,12 @@
       await Promise.allSettled(offen.map((tr) => lookupRow(tr)));
 
       hint.textContent =
-        `${data.classified} von ${data.requested} eingeordnet` +
-        (data.skipped ? `, ${data.skipped} standen schon im Wörterbuch` : "") +
-        (data.undecided ? `, ${data.undecided} offen geblieben` : "") +
-        ". Vorschläge stehen als Chip unter der Bezeichnung — Klick übernimmt sie.";
+        T("classified", { classified: data.classified, requested: data.requested }) +
+        (data.skipped ? T("classified_skipped", { count: data.skipped }) : "") +
+        (data.undecided ? T("classified_undecided", { count: data.undecided }) : "") +
+        T("classified_tail");
     } catch (err) {
-      hint.textContent = `Einsortieren fehlgeschlagen: ${err.message}`;
+      hint.textContent = T("classify_failed", { message: err.message });
     } finally {
       btn.disabled = false;
     }

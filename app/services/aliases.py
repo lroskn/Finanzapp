@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import i18n
 from app.db.base import utcnow
 from app.db.uuid7 import uuid7
 from app.models.product_alias import ORIGIN_MANUAL, ProductAlias
@@ -265,6 +266,7 @@ async def upsert(
     merchant: str | None = None,
     origin: str = ORIGIN_MANUAL,
     confirmed: bool = True,
+    lang: str = i18n.DEFAULT_LANGUAGE,
 ) -> ProductAlias:
     """Legt einen Eintrag an oder schreibt ihn fort.
 
@@ -272,10 +274,14 @@ async def upsert(
     und **überschreibt niemals einen bereits bestätigten Eintrag** — sonst
     würde ein Durchlauf der LLM-Klassifizierung deine Handarbeit plattmachen.
     In dem Fall kommt der bestehende Eintrag unverändert zurück.
+
+    ``lang`` beschriftet nur die Fehlermeldung — der Eintrag selbst ist
+    sprachneutral. Das Wörterbuch gehört allen Benutzern gemeinsam, und was
+    darin steht, hat ein Mensch getippt.
     """
     key = normalize(raw_name)
     if not key:
-        raise ValueError(f"Bezeichnung {raw_name!r} ergibt normalisiert keinen Schlüssel")
+        raise ValueError(i18n.t("error.alias_empty", lang, name=repr(raw_name)))
 
     now = utcnow()
     values = {

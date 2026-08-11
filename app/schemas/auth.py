@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,6 +25,23 @@ class LoginResponse(BaseModel):
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=1024)
     new_password: str = Field(min_length=8, max_length=1024)
+
+
+class LanguageChange(BaseModel):
+    """Die Oberflächensprache des eigenen Kontos.
+
+    Als ``Literal`` und nicht als freier String: eine unbekannte Sprache soll
+    schon an der API-Grenze als 422 zurückkommen und nicht erst im Service
+    auffallen. Die Liste steht in ``app/i18n``; wer dort eine Sprache ergänzt,
+    ergänzt sie hier mit — ``tests/test_i18n.py`` prüft, dass beides
+    zusammenpasst.
+    """
+
+    language: Literal["de", "en", "es"]
+
+
+class LanguageOut(BaseModel):
+    language: str
 
 
 class SessionOut(BaseModel):
@@ -52,6 +70,7 @@ class MeOut(BaseModel):
     api_token: str
     api_token_created_at: datetime
     has_password: bool
+    language: str
 
 
 class TokenOut(BaseModel):
@@ -65,7 +84,7 @@ class TokenOut(BaseModel):
 
 
 class ShareCreate(BaseModel):
-    """Eine Buchung mit jemandem teilen.
+    """Eine Buchung — ganz oder in Elementen — mit jemandem teilen.
 
     Entweder ``mode`` (die drei Knöpfe) **oder** ``amount_cents`` direkt.
     Gespeichert wird immer ein Cent-Betrag; der Modus rechnet ihn nur aus.
@@ -78,6 +97,13 @@ class ShareCreate(BaseModel):
         description=(
             "Überschreibt die Berechnung aus dem Modus. Vorzeichenbehaftet aus "
             "Sicht des Buchungsbesitzers: positiv = der andere schuldet."
+        ),
+    )
+    line_item_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        description=(
+            "Nur diese Elemente teilen. Weglassen heißt: die ganze Buchung. "
+            "Der Modus rechnet dann über die Summe der gewählten Elemente."
         ),
     )
     note: str | None = Field(default=None, max_length=500)
@@ -105,6 +131,9 @@ class ShareOut(BaseModel):
     currency: str
     transaction_amount_cents: int
     is_owner: bool
+    # Auf wie viele Elemente sich der Anteil verteilt. 0 heißt: die Buchung hat
+    # keine, der Anteil hängt an ihr als Ganzes.
+    item_count: int = 0
 
 
 class BalanceOut(BaseModel):

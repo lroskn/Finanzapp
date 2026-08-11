@@ -19,17 +19,30 @@ Deshalb ``REPORT_TZ``: die Periodengrenzen werden in Berliner Zeit gebildet und
 erst dann nach UTC gedreht, und die Monatsbalken gruppieren über
 ``booked_at AT TIME ZONE 'Europe/Berlin'``.
 
+**Die Saldokurve ist kumuliert, das Fenster ist die Periode.** Sie fängt beim
+Stand *vor* der Periode an und endet am heutigen Tag, nicht am Monatsende —
+eine waagerechte Linie über die restlichen zwei Wochen sähe aus wie „da kommt
+nichts mehr" statt „das ist noch nicht passiert". Ihr letzter Punkt ist deshalb
+genau ``cumulative_cents``, die große Zahl in der Ringmitte.
+
 **Es wird nur eine Währung ausgewertet.** ``amount_cents`` über verschiedene
 ``currency``-Werte zu summieren ergäbe eine Zahl, die nichts bedeutet. Die
 Leitwährung ist die mit den meisten Buchungen; alles andere steht als Hinweis
 daneben statt still mitaddiert zu werden.
+
+**Gerechnet wird über den Ledger, nicht über ``transactions``.** Wer die Hälfte
+eines Einkaufs teilt, hat die Hälfte ausgegeben — und die andere Person die
+andere Hälfte. Diese Sicht baut ``app/services/ledger.py`` als Subquery, und
+sie steht hier überall dort, wo früher die Tabelle stand. Der Eigentümerfilter
+steckt damit **im Ledger** und nicht mehr in ``_in_period``; das ist der einzige
+Weg, auf dem eine Zahl dieser Seite entsteht.
 """
 
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from math import pi
 from zoneinfo import ZoneInfo
@@ -37,8 +50,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.line_item import LineItem
-from app.models.transaction import Transaction
+from app import i18n
+from app.services import ledger
 
 # Eine Konstante, kein verstreuter String: die Zeitzone entscheidet, in welchen
 # Monat eine Buchung fällt, und zwei Fassungen davon wären zwei Wahrheiten.
@@ -55,21 +68,19 @@ RING_SLOTS = 5
 TOP_LIST_LIMIT = 5
 MONTH_COUNT = 12
 
-MONTH_NAMES = (
-    "Januar", "Februar", "März", "April", "Mai", "Juni",
-    "Juli", "August", "September", "Oktober", "November", "Dezember",
-)  # fmt: skip
-MONTH_ABBR = (
-    "Jan", "Feb", "Mär", "Apr", "Mai", "Jun",
-    "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
-)  # fmt: skip
-
-LABEL_NO_CATEGORY = "ohne Kategorie"
-LABEL_NO_GROUP = "ohne Warengruppe"
-LABEL_NO_ITEMS = "ohne Elemente"
-LABEL_UNASSIGNED = "nicht zugeordnet"
-LABEL_OTHER = "Sonstiges"
-LABEL_NO_MERCHANT = "ohne Händler"
+# Beschriftungen kommen aus ``app/i18n`` und nicht mehr als Konstanten von
+# hier. Sie stehen ausnahmslos in Grafiken und Tabellen der Auswertung, also in
+# der Oberfläche — und die spricht die Sprache des angemeldeten Benutzers.
+#
+# Die Sprache reist dafür in ``Period.lang`` mit, statt jede Hilfsfunktion um
+# einen Parameter zu erweitern: alle Aggregate bekommen ohnehin die Periode,
+# und ein zweiter Weg für dieselbe Information wäre genau die Stelle, an der
+# eine Grafik irgendwann in einer anderen Sprache steht als die daneben.
+#
+# Es sind sieben: report.no_category, .no_group, .no_items, .unassigned,
+# .other_bucket, .no_merchant und .today. Alles andere, was auf dieser Seite
+# steht, ist entweder ein Wert aus der Datenbank (Kategorie, Warengruppe,
+# Händler) oder eine Beschriftung im Template.
 
 # Ringgeometrie. Kein Anzeigeformat, sondern Rechnerei — deshalb hier und nicht
 # im Template: Jinja kann das, aber nicht lesbar.
@@ -79,6 +90,31 @@ RING_CIRCUMFERENCE = 2 * pi * RING_RADIUS
 # ihnen einen Rahmen zu geben — ein Rahmen um jede Fläche macht den Ring laut.
 RING_GAP = 2.0
 RING_MIN_DASH = 1.0
+
+# Geometrie der Saldokurve im Seitenkopf. Einheitenlos 0…100 in beiden Achsen:
+# die Kurve wird mit ``preserveAspectRatio="none"`` über die Kopfzone gezogen und
+# hat dort kein festes Seitenverhältnis. Die Strichbreite bleibt trotzdem rund,
+# weil das SVG ``vector-effect="non-scaling-stroke"`` benutzt.
+CURVE_WIDTH = 100.0
+CURVE_HEIGHT = 100.0
+# Luft über dem Hochpunkt — dort sitzt das „Heute"-Fähnchen am letzten Punkt.
+CURVE_PAD_TOP = 16.0
+# Deutlich mehr Luft unten: in diesem Streifen stehen die Datumsmarken, und
+# darunter schieben sich die Karten in die Fläche. Die Linie darf dort nicht
+# mehr hinlaufen, die *Fläche* schon — die ist an der Stelle längst ausgeblendet.
+#
+# Die 38 sind gegen die *kleinste* Bauhöhe gerechnet (10rem, siehe .head-chart):
+# 38 % davon sind 61 px, und darin müssen die Datumsmarken (2rem vom unteren
+# Rand, ~17 px hoch) und der Überstand der Karten (1,6rem) nebeneinander Platz
+# haben. Wer eine der vier Zahlen ändert, prüft die anderen drei mit.
+CURVE_PAD_BOTTOM = 38.0
+# Die Datenpunkte lassen links und rechts einen Rand frei; Linie und Fläche
+# laufen von dort waagerecht bis an den Blockrand weiter. Zwei Gründe: der
+# Endpunkt-Kreis braucht Platz, sonst hinge er halb außerhalb, und eine Kurve,
+# die exakt an der Kante aufhört, sieht abgeschnitten statt angeschnitten aus.
+CURVE_INSET_X = 3.0
+# Mehr Datumsmarken werden auf einem Telefon zu Konfetti.
+CURVE_MAX_TICKS = 6
 
 _HUNDRED = Decimal(100)
 
@@ -99,6 +135,10 @@ class Period:
     # Angefangene Tage der Periode, für „Ø pro Tag". Im laufenden Monat sind das
     # die bisherigen — durch 31 zu teilen, wenn erst der 3. ist, wäre Unsinn.
     elapsed_days: int
+    # Die Sprache, in der die Beschriftungen dieses Berichts gebaut werden. Sie
+    # hängt an der Periode, weil jedes Aggregat sie ohnehin bekommt — siehe
+    # LABEL_KEYS oben.
+    lang: str = i18n.DEFAULT_LANGUAGE
 
 
 @dataclass(frozen=True)
@@ -135,6 +175,74 @@ class MonthBar:
 
 
 @dataclass(frozen=True)
+class CurvePoint:
+    """Ein Stützpunkt der Saldokurve: ein Tag (Monatsmodus) oder ein Monat."""
+
+    label: str
+    # Ausgeschrieben für den Tabellenzwilling — „7." allein sagt dort nichts.
+    long_label: str
+    # Laufende Summe **aller** Buchungen bis einschließlich dieses Punktes, nicht
+    # nur der Periode. Der letzte Punkt einer laufenden Periode ist deshalb genau
+    # der „Saldo gesamt" aus der Ringmitte.
+    saldo_cents: int
+    delta_cents: int
+    x: float
+    y: float
+
+
+@dataclass(frozen=True)
+class CurveTick:
+    """Eine Datumsmarke unter der Kurve. ``x`` ist Prozent der Blockbreite."""
+
+    label: str
+    x: float
+
+
+@dataclass(frozen=True)
+class SaldoCurve:
+    """Der Saldoverlauf über die gewählte Periode, fertig als SVG-Geometrie.
+
+    Der erste Punkt ist der Stand **vor** der Periode. Ohne ihn finge jede
+    Kurve bei der ersten Buchung des Monats an und behauptete einen Sprung aus
+    dem Nichts, den es nicht gab.
+    """
+
+    points: tuple[CurvePoint, ...]
+    ticks: tuple[CurveTick, ...]
+    min_cents: int
+    max_cents: int
+    # ``None``, wenn die Null gar nicht im dargestellten Bereich liegt. Eine
+    # Nulllinie am unteren Rand zu zeichnen, wo in Wahrheit 1.200 € stehen, wäre
+    # genau die Art stiller Falschaussage, die eine Grafik unbrauchbar macht.
+    zero_y: float | None
+    # „x,y x,y …" für <polyline> bzw. ein geschlossener Pfad für die Fläche.
+    line: str
+    area: str
+    # Beschriftung des letzten Punktes: „Heute" in der laufenden Periode, sonst
+    # der Tag bzw. Monat selbst. „Heute" auf dem 31. Juli wäre schlicht falsch.
+    end_label: str
+
+    @property
+    def has_data(self) -> bool:
+        # Zwei Punkte sind das Minimum für eine Linie; eine Kurve, die durchweg
+        # auf null liegt, ist kein Verlauf, sondern eine leere Datenbank.
+        return len(self.points) >= 2 and not (self.min_cents == 0 == self.max_cents)
+
+    @property
+    def view_box(self) -> str:
+        return f"0 0 {CURVE_WIDTH:g} {CURVE_HEIGHT:g}"
+
+    @property
+    def end(self) -> CurvePoint | None:
+        """Der letzte Punkt — dort sitzt der Markierungskreis."""
+        return self.points[-1] if self.points else None
+
+    @property
+    def end_cents(self) -> int:
+        return self.points[-1].saldo_cents if self.points else 0
+
+
+@dataclass(frozen=True)
 class Report:
     period: Period
     currency: str
@@ -151,10 +259,12 @@ class Report:
     first_booked_at: datetime | None
 
     prev_expense_cents: int
+    prev_income_cents: int
     categories: tuple[Slice, ...]
     months: tuple[MonthBar, ...]
     merchants: tuple[Rank, ...]
     groups: tuple[Rank, ...]
+    saldo_curve: SaldoCurve
 
     @property
     def has_data(self) -> bool:
@@ -186,6 +296,23 @@ class Report:
             return None
         return self.expense_cents - self.prev_expense_cents
 
+    @property
+    def prev_saldo_cents(self) -> int:
+        return self.prev_income_cents - self.prev_expense_cents
+
+    @property
+    def saldo_delta_cents(self) -> int | None:
+        """Veränderung des Periodensaldos — die Zeile unter der großen Zahl.
+
+        Bewusst eine eigene Kennzahl und nicht ``expense_delta_cents``: die
+        große Zahl ist der Saldo, und darunter etwas über die *Ausgaben* zu
+        schreiben wäre eine Zeile, die auf eine andere Zahl zeigt als die, unter
+        der sie steht.
+        """
+        if self.prev_income_cents == 0 and self.prev_expense_cents == 0:
+            return None
+        return self.saldo_cents - self.prev_saldo_cents
+
 
 # --------------------------------------------------------------------------- #
 # Perioden
@@ -215,12 +342,19 @@ def _elapsed_days(start_local: datetime, end_local: datetime, now_local: datetim
     return (now_local.date() - start_local.date()).days + 1
 
 
-def resolve_period(kind: str | None, key: str | None, *, now: datetime | None = None) -> Period:
+def resolve_period(
+    kind: str | None,
+    key: str | None,
+    *,
+    now: datetime | None = None,
+    lang: str = i18n.DEFAULT_LANGUAGE,
+) -> Period:
     """Baut die Periode aus den Query-Parametern der Seite.
 
     Unbrauchbare Eingaben fallen still auf „aktuell" zurück. Die Seite ist eine
     Anzeige; ein 422 für ein vertipptes ``?monat=`` hilft niemandem.
     """
+    lang = i18n.normalize(lang)
     now_local = (now or datetime.now(timezone.utc)).astimezone(REPORT_TZ)
     kind = KIND_YEAR if kind == KIND_YEAR else KIND_MONTH
 
@@ -248,13 +382,17 @@ def resolve_period(kind: str | None, key: str | None, *, now: datetime | None = 
         this_key = f"{year:04d}-{month:02d}"
         prev_key = f"{prev_year:04d}-{prev_month:02d}"
         next_key = f"{next_year:04d}-{next_month:02d}"
-        label = f"{MONTH_NAMES[month - 1]} {year}"
+        # Als Vorlage aus dem Katalog und nicht als f-String: das Spanische
+        # setzt ein „de" dazwischen („agosto de 2026").
+        label = i18n.t(
+            "report.month_label", lang, month=i18n.month_name(month, lang), year=year
+        )
     else:
         start, end = _month_start(year, 1), _month_start(year + 1, 1)
         this_key = f"{year:04d}"
         prev_key = f"{year - 1:04d}"
         next_key = f"{year + 1:04d}"
-        label = f"Jahr {year}"
+        label = i18n.t("report.year_label", lang, year=year)
 
     return Period(
         kind=kind,
@@ -265,11 +403,32 @@ def resolve_period(kind: str | None, key: str | None, *, now: datetime | None = 
         prev_key=prev_key,
         next_key=None if end.astimezone(REPORT_TZ) > now_local else next_key,
         elapsed_days=_elapsed_days(start.astimezone(REPORT_TZ), end.astimezone(REPORT_TZ), now_local),
+        lang=lang,
     )
 
 
 def _previous_period(period: Period) -> Period:
-    return resolve_period(period.kind, period.prev_key, now=period.start)
+    return resolve_period(period.kind, period.prev_key, now=period.start, lang=period.lang)
+
+
+def _elapsed_steps(period: Period) -> int:
+    """Wie viele Stützpunkte die Saldokurve hat — angefangene Tage bzw. Monate.
+
+    Die Kurve endet am heutigen Tag und nicht am Monatsende. Eine waagerechte
+    Linie über die restlichen zwei Wochen sähe aus wie „da passiert nichts
+    mehr", ist aber nur „das ist noch nicht passiert".
+
+    Im Monatsmodus ist ein Schritt ein Tag, das ist genau ``elapsed_days``. Im
+    Jahresmodus ein Monat — und weil eine Jahresperiode immer am 1. Januar
+    beginnt, ist die Monatszahl des zuletzt angefangenen Tages zugleich die
+    Anzahl der angefangenen Monate.
+    """
+    if period.elapsed_days <= 0:
+        return 0
+    if period.kind == KIND_MONTH:
+        return period.elapsed_days
+    start = period.start.astimezone(REPORT_TZ).date()
+    return (start + timedelta(days=period.elapsed_days - 1)).month
 
 
 # --------------------------------------------------------------------------- #
@@ -277,26 +436,23 @@ def _previous_period(period: Period) -> Period:
 # --------------------------------------------------------------------------- #
 
 
-def _in_period(user_id: uuid.UUID, period: Period, currency: str) -> list:
-    """Der gemeinsame Filter aller Aggregate — Eigentümer zuerst.
+def _in_period(led, period: Period, currency: str) -> list:
+    """Der gemeinsame Filter aller Aggregate.
 
-    Dass ``user_id`` hier steht und nicht in jedem einzelnen SELECT, ist der
-    ganze Punkt dieser Funktion: die Auswertung besteht aus acht Abfragen, und
-    eine davon ohne Eigentümerfilter zeigte fremde Zahlen, ohne dass es
-    irgendwo auffiele. Die zwei Aggregate, die *nicht* über eine Periode
-    laufen (``_primary_currency``, ``_cumulative``), tragen ihn deshalb
-    ausdrücklich selbst.
+    ``led`` ist die Ledger-Subquery des Benutzers — der Eigentümerfilter steckt
+    dort und kann hier gar nicht mehr vergessen werden. Genau darum geht es:
+    die Auswertung besteht aus elf Abfragen, und eine davon ohne
+    Eigentümerfilter zeigte fremde Zahlen, ohne dass es irgendwo auffiele.
     """
     return [
-        Transaction.user_id == user_id,
-        Transaction.booked_at >= period.start,
-        Transaction.booked_at < period.end,
-        Transaction.currency == currency,
+        led.c.booked_at >= period.start,
+        led.c.booked_at < period.end,
+        led.c.currency == currency,
     ]
 
 
-def _expenses_only(user_id: uuid.UUID, period: Period, currency: str) -> list:
-    return [*_in_period(user_id, period, currency), Transaction.amount_cents < 0]
+def _expenses_only(led, period: Period, currency: str) -> list:
+    return [*_in_period(led, period, currency), led.c.amount_cents < 0]
 
 
 async def _primary_currency(
@@ -307,15 +463,14 @@ async def _primary_currency(
     Die Leitwährung ist die mit den meisten Buchungen, nicht die größte Summe:
     eine einzelne Urlaubsrechnung in CHF soll die Seite nicht übernehmen.
     """
+    led = ledger.transactions(user_id)
     rows = (
         await session.execute(
             select(
-                Transaction.currency,
+                led.c.currency,
                 func.count().label("n"),
-                func.sum(Transaction.amount_cents),
-            )
-            .where(Transaction.user_id == user_id)
-            .group_by(Transaction.currency)
+                func.sum(led.c.amount_cents),
+            ).group_by(led.c.currency)
         )
     ).all()
     if not rows:
@@ -331,14 +486,13 @@ async def _totals(
     session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
 ) -> tuple[int, int, int]:
     """Einnahmen, Ausgaben (positiv) und Anzahl Buchungen der Periode."""
-    income = func.sum(
-        func.greatest(Transaction.amount_cents, 0)
-    )  # positive Beträge, sonst 0
-    expense = func.sum(func.greatest(-Transaction.amount_cents, 0))
+    led = ledger.transactions(user_id)
+    income = func.sum(func.greatest(led.c.amount_cents, 0))  # positive Beträge, sonst 0
+    expense = func.sum(func.greatest(-led.c.amount_cents, 0))
 
     row = (
         await session.execute(
-            select(income, expense, func.count()).where(*_in_period(user_id, period, currency))
+            select(income, expense, func.count()).where(*_in_period(led, period, currency))
         )
     ).one()
     return int(row[0] or 0), int(row[1] or 0), int(row[2] or 0)
@@ -347,10 +501,11 @@ async def _totals(
 async def _cumulative(
     session: AsyncSession, user_id: uuid.UUID, currency: str
 ) -> tuple[int, datetime | None]:
+    led = ledger.transactions(user_id)
     row = (
         await session.execute(
-            select(func.sum(Transaction.amount_cents), func.min(Transaction.booked_at)).where(
-                Transaction.user_id == user_id, Transaction.currency == currency
+            select(func.sum(led.c.amount_cents), func.min(led.c.booked_at)).where(
+                led.c.currency == currency
             )
         )
     ).one()
@@ -360,11 +515,12 @@ async def _cumulative(
 async def _category_expenses(
     session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
 ) -> list[tuple[str | None, int]]:
+    led = ledger.transactions(user_id)
     rows = (
         await session.execute(
-            select(Transaction.category, func.sum(-Transaction.amount_cents))
-            .where(*_expenses_only(user_id, period, currency))
-            .group_by(Transaction.category)
+            select(led.c.category, func.sum(-led.c.amount_cents))
+            .where(*_expenses_only(led, period, currency))
+            .group_by(led.c.category)
         )
     ).all()
     # Nach Betrag absteigend, bei Gleichstand nach Namen — sonst tauscht die
@@ -379,18 +535,22 @@ async def _group_expenses(
     """Warengruppen je Buchungskategorie, aus den Positionen.
 
     Vorzeichen gedreht wie überall hier. Eine Warengruppe kann dabei negativ
-    herauskommen — das ist eine Zeile, die Geld zurückgebracht hat.
+    herauskommen — das ist eine Zeile, die Geld zurückgebracht hat, oder eine,
+    von der mehr abgegeben als selbst getragen wurde.
     """
+    led = ledger.transactions(user_id)
+    its = ledger.items(user_id)
     rows = (
         await session.execute(
             select(
-                Transaction.category,
-                LineItem.category,
-                func.sum(-LineItem.total_cents),
+                led.c.category,
+                its.c.group_category,
+                func.sum(-its.c.amount_cents),
             )
-            .join(LineItem, LineItem.transaction_id == Transaction.id)
-            .where(*_expenses_only(user_id, period, currency))
-            .group_by(Transaction.category, LineItem.category)
+            .select_from(its)
+            .join(led, led.c.transaction_id == its.c.transaction_id)
+            .where(*_expenses_only(led, period, currency))
+            .group_by(led.c.category, its.c.group_category)
         )
     ).all()
     return [(t, g, int(v or 0)) for t, g, v in rows]
@@ -403,15 +563,24 @@ async def _expenses_without_items(
 
     Ohne diesen Eimer fehlte im Detailfenster genau der Teil, den die
     Aufschlüsselung nicht erklären kann — und die Summe darin ginge nicht auf.
+
+    Gefragt wird nach Elementen **im Ledger**, nicht an der Buchung: ein
+    übernommener Anteil bringt nur die Elemente mit, die tatsächlich geteilt
+    wurden. Hinge die Frage an ``line_items``, fiele ein Anteil ohne
+    Elementzeilen durch beide Raster.
     """
+    led = ledger.transactions(user_id)
+    its = ledger.items(user_id)
     has_items = (
-        select(LineItem.id).where(LineItem.transaction_id == Transaction.id).exists()
+        select(its.c.transaction_id)
+        .where(its.c.transaction_id == led.c.transaction_id)
+        .exists()
     )
     rows = (
         await session.execute(
-            select(Transaction.category, func.sum(-Transaction.amount_cents))
-            .where(*_expenses_only(user_id, period, currency), ~has_items)
-            .group_by(Transaction.category)
+            select(led.c.category, func.sum(-led.c.amount_cents))
+            .where(*_expenses_only(led, period, currency), ~has_items)
+            .group_by(led.c.category)
         )
     ).all()
     return {c: int(v or 0) for c, v in rows}
@@ -436,21 +605,21 @@ async def _month_bars(
     window_start = _month_start(first_year, first_month)
     window_end = _month_start(*_add_month(last_year, last_month, 1))
 
-    local_ts = func.timezone(REPORT_TZ_NAME, Transaction.booked_at)
+    led = ledger.transactions(user_id)
+    local_ts = func.timezone(REPORT_TZ_NAME, led.c.booked_at)
     bucket = func.date_trunc("month", local_ts).label("bucket")
 
     rows = (
         await session.execute(
             select(
                 bucket,
-                func.sum(func.greatest(Transaction.amount_cents, 0)),
-                func.sum(func.greatest(-Transaction.amount_cents, 0)),
+                func.sum(func.greatest(led.c.amount_cents, 0)),
+                func.sum(func.greatest(-led.c.amount_cents, 0)),
             )
             .where(
-                Transaction.user_id == user_id,
-                Transaction.booked_at >= window_start,
-                Transaction.booked_at < window_end,
-                Transaction.currency == currency,
+                led.c.booked_at >= window_start,
+                led.c.booked_at < window_end,
+                led.c.currency == currency,
             )
             .group_by(bucket)
         )
@@ -466,7 +635,7 @@ async def _month_bars(
         bars.append(
             MonthBar(
                 key=f"{y:04d}-{m:02d}",
-                label=MONTH_ABBR[m - 1],
+                label=i18n.month_name(m, period.lang, abbr=True),
                 income_cents=income,
                 expense_cents=expense,
             )
@@ -474,25 +643,189 @@ async def _month_bars(
     return tuple(bars)
 
 
+async def _saldo_curve(
+    session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
+) -> SaldoCurve:
+    """Der kumulierte Saldo über die Periode, als fertige SVG-Geometrie.
+
+    Zwei Abfragen: der Stand **vor** der Periode und die Veränderungen darin,
+    gebucketet über die lokale Tages- bzw. Monatsgrenze. Aufaddiert wird in
+    Python — eine Fensterfunktion in SQL wäre hier nur eine Fensterfunktion in
+    SQL, denn die Lücken (Tage ohne Buchung) müssten trotzdem in Python
+    aufgefüllt werden.
+
+    Die Kurve ist eine *kumulierte* Größe. Der letzte Punkt einer laufenden
+    Periode ist deshalb genau ``cumulative_cents`` — die große Zahl im Ring.
+    """
+    led = ledger.transactions(user_id)
+    opening = int(
+        (
+            await session.execute(
+                select(func.sum(led.c.amount_cents)).where(
+                    led.c.currency == currency,
+                    led.c.booked_at < period.start,
+                )
+            )
+        ).scalar()
+        or 0
+    )
+
+    by_month = period.kind == KIND_YEAR
+    local_ts = func.timezone(REPORT_TZ_NAME, led.c.booked_at)
+    bucket = func.date_trunc("month" if by_month else "day", local_ts).label("bucket")
+    rows = (
+        await session.execute(
+            select(bucket, func.sum(led.c.amount_cents))
+            .where(*_in_period(led, period, currency))
+            .group_by(bucket)
+        )
+    ).all()
+    # date_trunc auf einem lokalen Zeitstempel liefert naiv zurück; Jahr, Monat
+    # und Tag daraus sind genau der Schlüssel, der hier gebraucht wird. Bei
+    # „month" ist der Tag immer 1, der Schlüssel bleibt damit einheitlich.
+    found = {(r[0].year, r[0].month, r[0].day): int(r[1] or 0) for r in rows}
+
+    lang = period.lang
+    start_local = period.start.astimezone(REPORT_TZ)
+    raw: list[tuple[str, str, int, int]] = [
+        (i18n.t("report.before_short", lang), i18n.t("report.before_long", lang), opening, 0)
+    ]
+
+    running = opening
+    for step in range(_elapsed_steps(period)):
+        if by_month:
+            year, month = _add_month(start_local.year, start_local.month, step)
+            key = (year, month, 1)
+            label = i18n.month_name(month, lang, abbr=True)
+            long_label = i18n.t(
+                "report.month_label", lang, month=i18n.month_name(month, lang), year=year
+            )
+        else:
+            day = start_local.date() + timedelta(days=step)
+            key = (day.year, day.month, day.day)
+            # Der Punkt hinter der Tageszahl ist deutsche Ordnungszahl-
+            # Schreibweise („7."). Im Englischen und Spanischen steht dort nur
+            # die Ziffer, sonst liest sich die Marke wie ein Satzende.
+            label = f"{day.day}." if lang == "de" else str(day.day)
+            long_label = i18n.format_date(day, lang)
+        delta = found.get(key, 0)
+        running += delta
+        raw.append((label, long_label, running, delta))
+
+    # ``next_key is None`` heißt: die Periode läuft noch, der letzte Punkt ist
+    # also wirklich heute. Auf einem abgeschlossenen Monat wäre „Heute" falsch.
+    running_period = period.next_key is None
+    end_label = i18n.t("report.today", lang) if running_period else raw[-1][0]
+    return _curve_geometry(raw, end_label)
+
+
+def _curve_ticks(points: tuple[CurvePoint, ...]) -> tuple[CurveTick, ...]:
+    """Höchstens ``CURVE_MAX_TICKS`` Datumsmarken, gleichmäßig verteilt.
+
+    Der Stand *davor* bekommt keine Marke: er ist kein Tag der Periode, und
+    unter der Achse hätte er nichts zu suchen.
+    """
+    body = points[1:]
+    if not body:
+        return ()
+
+    count = min(CURVE_MAX_TICKS, len(body))
+    if count == 1:
+        return (CurveTick(label=body[0].label, x=body[0].x),)
+
+    picked: list[int] = []
+    for step in range(count):
+        index = round(step * (len(body) - 1) / (count - 1))
+        if index not in picked:
+            picked.append(index)
+    return tuple(CurveTick(label=body[i].label, x=body[i].x) for i in picked)
+
+
+def _curve_geometry(
+    raw: list[tuple[str, str, int, int]], end_label: str
+) -> SaldoCurve:
+    """Rechnet die Stützpunkte in Bildkoordinaten um.
+
+    Getrennt vom Aggregat, weil hier nichts mehr an der Datenbank hängt und
+    genau diese Rechnung die Fälle hat, die man einzeln prüfen will: ein
+    einzelner Punkt, eine waagerechte Kurve, ein Verlauf durch die Null.
+    """
+    if len(raw) < 2:
+        return SaldoCurve(
+            points=(), ticks=(), min_cents=0, max_cents=0,
+            zero_y=None, line="", area="", end_label=end_label,
+        )  # fmt: skip
+
+    values = [saldo for _, _, saldo, _ in raw]
+    lo, hi = min(values), max(values)
+    plot = CURVE_HEIGHT - CURVE_PAD_TOP - CURVE_PAD_BOTTOM
+
+    def to_y(cents: int) -> float:
+        # Waagerechte Kurve: ohne Spannweite gibt es kein „oben" und „unten",
+        # und ein Wert geteilt durch null wäre ohnehin keine Antwort.
+        if hi == lo:
+            return round(CURVE_PAD_TOP + plot / 2, 2)
+        return round(CURVE_PAD_TOP + (hi - cents) / (hi - lo) * plot, 2)
+
+    span = CURVE_WIDTH - 2 * CURVE_INSET_X
+    step_x = span / (len(raw) - 1)
+    points = tuple(
+        CurvePoint(
+            label=label,
+            long_label=long_label,
+            saldo_cents=saldo,
+            delta_cents=delta,
+            x=round(CURVE_INSET_X + index * step_x, 2),
+            y=to_y(saldo),
+        )
+        for index, (label, long_label, saldo, delta) in enumerate(raw)
+    )
+
+    # Waagerechter Auslauf bis an beide Blockränder. Ohne ihn klebte der
+    # Endpunkt-Kreis halb außerhalb der Fläche, und die Kurve sähe an der Kante
+    # abgeschnitten aus statt angeschnitten.
+    first, last = points[0], points[-1]
+    line = " ".join(
+        [f"0,{first.y}", *(f"{p.x},{p.y}" for p in points), f"{CURVE_WIDTH:g},{last.y}"]
+    )
+    area = (
+        f"M 0,{CURVE_HEIGHT:g} L 0,{first.y} "
+        + " ".join(f"L {p.x},{p.y}" for p in points)
+        + f" L {CURVE_WIDTH:g},{last.y} L {CURVE_WIDTH:g},{CURVE_HEIGHT:g} Z"
+    )
+
+    return SaldoCurve(
+        points=points,
+        ticks=_curve_ticks(points),
+        min_cents=lo,
+        max_cents=hi,
+        zero_y=to_y(0) if lo <= 0 <= hi else None,
+        line=line,
+        area=area,
+        end_label=end_label,
+    )
+
+
 async def _top_merchants(
     session: AsyncSession, user_id: uuid.UUID, period: Period, currency: str
 ) -> tuple[Rank, ...]:
+    led = ledger.transactions(user_id)
     rows = (
         await session.execute(
             select(
-                Transaction.merchant,
-                func.sum(-Transaction.amount_cents).label("cents"),
+                led.c.merchant,
+                func.sum(-led.c.amount_cents).label("cents"),
                 func.count(),
             )
-            .where(*_expenses_only(user_id, period, currency))
-            .group_by(Transaction.merchant)
-            .order_by(func.sum(-Transaction.amount_cents).desc(), Transaction.merchant)
+            .where(*_expenses_only(led, period, currency))
+            .group_by(led.c.merchant)
+            .order_by(func.sum(-led.c.amount_cents).desc(), led.c.merchant)
             .limit(TOP_LIST_LIMIT)
         )
     ).all()
+    no_merchant = i18n.t("report.no_merchant", period.lang)
     return tuple(
-        Rank(label=m or LABEL_NO_MERCHANT, cents=int(v or 0), count=int(n))
-        for m, v, n in rows
+        Rank(label=m or no_merchant, cents=int(v or 0), count=int(n)) for m, v, n in rows
     )
 
 
@@ -523,20 +856,36 @@ def _build_slices(
     groups: list[tuple[str | None, str | None, int]],
     without_items: dict[str | None, int],
     total: int,
+    lang: str,
 ) -> tuple[Slice, ...]:
-    """Top-Kategorien plus „Sonstiges", jeweils mit Warengruppen-Aufschlüsselung."""
+    """Top-Kategorien plus „Sonstiges", jeweils mit Warengruppen-Aufschlüsselung.
+
+    Die Kategorienamen selbst werden **nicht** übersetzt: sie stehen als
+    Freitext in ``transactions.category``, ein Mensch hat sie dort eingetippt,
+    und in einer anderen Sprache wären sie nicht dieselbe Kategorie. Übersetzt
+    werden nur die Eimer, die diese Schicht selbst erfindet.
+    """
     if total <= 0 or not categories:
         return ()
 
     head = categories[:RING_SLOTS]
     tail = categories[RING_SLOTS:]
 
+    no_category = i18n.t("report.no_category", lang)
+
     # (Beschriftung, welche DB-Kategorien dazugehören, Betrag, ist_sammelposten)
     members: list[tuple[str, list[str | None], int, bool]] = [
-        (name or LABEL_NO_CATEGORY, [name], cents, False) for name, cents in head
+        (name or no_category, [name], cents, False) for name, cents in head
     ]
     if tail:
-        members.append((LABEL_OTHER, [name for name, _ in tail], sum(c for _, c in tail), True))
+        members.append(
+            (
+                i18n.t("report.other_bucket", lang),
+                [name for name, _ in tail],
+                sum(c for _, c in tail),
+                True,
+            )
+        )
 
     shares = _shares([cents for _, _, cents, _ in members], total)
 
@@ -562,7 +911,7 @@ def _build_slices(
                 color=f"var(--ring-{'rest' if is_rest else index + 1})",
                 dash=round(dash, 2),
                 offset=round(-offset, 2),
-                groups=_groups_for(keys, groups, without_items, cents),
+                groups=_groups_for(keys, groups, without_items, cents, lang),
             )
         )
         offset += fraction * RING_CIRCUMFERENCE
@@ -575,6 +924,7 @@ def _groups_for(
     groups: list[tuple[str | None, str | None, int]],
     without_items: dict[str | None, int],
     total: int,
+    lang: str,
 ) -> tuple[Rank, ...]:
     """Warengruppen eines Segments, inklusive der beiden Rest-Eimer.
 
@@ -585,20 +935,23 @@ def _groups_for(
     wanted = set(keys)
     buckets: dict[str, int] = {}
 
+    no_group = i18n.t("report.no_group", lang)
     for tx_category, group, cents in groups:
         if tx_category not in wanted:
             continue
-        label = group or LABEL_NO_GROUP
+        label = group or no_group
         buckets[label] = buckets.get(label, 0) + cents
 
     no_items = sum(without_items.get(key, 0) for key in keys)
     if no_items:
-        buckets[LABEL_NO_ITEMS] = buckets.get(LABEL_NO_ITEMS, 0) + no_items
+        label = i18n.t("report.no_items", lang)
+        buckets[label] = buckets.get(label, 0) + no_items
 
     rest = total - sum(buckets.values())
     if rest:
         # Positionen ohne Betrag, mehr nicht — aber sichtbar statt verschluckt.
-        buckets[LABEL_UNASSIGNED] = buckets.get(LABEL_UNASSIGNED, 0) + rest
+        label = i18n.t("report.unassigned", lang)
+        buckets[label] = buckets.get(label, 0) + rest
 
     # Nullzeilen fliegen raus: eine Position ohne Betrag erzeugt sonst eine
     # Warengruppe mit 0,00 €, die nichts behauptet und nur die Liste verlängert.
@@ -631,14 +984,27 @@ async def build_report(
     user_id: uuid.UUID,
     kind: str | None = None,
     key: str | None = None,
+    now: datetime | None = None,
+    lang: str = i18n.DEFAULT_LANGUAGE,
 ) -> Report:
-    """Alles, was die Startseite ``/`` anzeigt — acht Aggregate, keine Schleife über Buchungen."""
-    period = resolve_period(kind, key)
+    """Alles, was die Startseite ``/`` anzeigt — elf Aggregate, keine Schleife über Buchungen.
+
+    ``now`` gibt es nur für Tests: „bis heute" steckt in ``elapsed_days`` und in
+    der Länge der Saldokurve, und beides wäre sonst nur an einem echten
+    Kalendertag prüfbar. Im Betrieb bleibt der Parameter leer.
+
+    ``lang`` beschriftet: Monatsnamen, Periodenlabel und die Eimer, die diese
+    Schicht selbst erfindet („Sonstiges", „ohne Warengruppe"). Kategorien und
+    Warengruppen kommen aus der Datenbank und bleiben unangetastet.
+    """
+    period = resolve_period(kind, key, now=now, lang=lang)
     currency, others = await _primary_currency(session, user_id)
 
     income, expense, count = await _totals(session, user_id, period, currency)
     cumulative, first_booked_at = await _cumulative(session, user_id, currency)
-    _, prev_expense, _ = await _totals(session, user_id, _previous_period(period), currency)
+    prev_income, prev_expense, _ = await _totals(
+        session, user_id, _previous_period(period), currency
+    )
 
     categories = await _category_expenses(session, user_id, period, currency)
     groups = await _group_expenses(session, user_id, period, currency)
@@ -655,20 +1021,25 @@ async def build_report(
         cumulative_cents=cumulative,
         first_booked_at=first_booked_at,
         prev_expense_cents=prev_expense,
-        categories=_build_slices(categories, groups, without_items, expense),
+        prev_income_cents=prev_income,
+        categories=_build_slices(categories, groups, without_items, expense, period.lang),
         months=await _month_bars(session, user_id, period, currency),
         merchants=await _top_merchants(session, user_id, period, currency),
         groups=_top_groups(groups),
+        saldo_curve=await _saldo_curve(session, user_id, period, currency),
     )
 
 
 __all__ = [
     "KIND_MONTH",
     "KIND_YEAR",
+    "CurvePoint",
+    "CurveTick",
     "MonthBar",
     "Period",
     "Rank",
     "Report",
+    "SaldoCurve",
     "Slice",
     "build_report",
     "resolve_period",

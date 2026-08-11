@@ -11,9 +11,17 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request, status
 
-from app.api.deps import CurrentUser, SessionDep
+from app import i18n
+from app.api.deps import CurrentLanguage, CurrentUser, SessionDep
 from app.models.user import UNUSABLE_PASSWORD
-from app.schemas.auth import MeOut, PasswordChange, SessionOut, TokenOut
+from app.schemas.auth import (
+    LanguageChange,
+    LanguageOut,
+    MeOut,
+    PasswordChange,
+    SessionOut,
+    TokenOut,
+)
 from app.services import sessions as session_service
 from app.services import users as user_service
 
@@ -30,6 +38,7 @@ async def read_me(user: CurrentUser) -> MeOut:
         api_token=user.api_token,
         api_token_created_at=user.api_token_created_at,
         has_password=user.password_hash != UNUSABLE_PASSWORD,
+        language=user.language,
     )
 
 
@@ -66,7 +75,7 @@ async def list_sessions(
     summary="Passwort ändern",
 )
 async def change_password(
-    payload: PasswordChange, user: CurrentUser, session: SessionDep
+    payload: PasswordChange, user: CurrentUser, session: SessionDep, lang: CurrentLanguage
 ) -> None:
     """Braucht das alte Passwort — auch wenn man bereits angemeldet ist.
 
@@ -75,7 +84,21 @@ async def change_password(
     """
     if not user_service.verify_password(payload.current_password, user.password_hash):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Aktuelles Passwort falsch"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=i18n.t("error.current_password_wrong", lang),
         )
 
     await user_service.set_password(session, user, payload.new_password)
+
+
+@router.post("/me/language", response_model=LanguageOut, summary="Oberflächensprache setzen")
+async def change_language(
+    payload: LanguageChange, user: CurrentUser, session: SessionDep
+) -> LanguageOut:
+    """Stellt die Sprache dieses Kontos um — Oberfläche und API-Meldungen.
+
+    Kein Cookie und keine Kopie im Browser: die Sprache gehört zum Konto und
+    soll auf jedem Gerät dieselbe sein. Deshalb reicht auch ein Reload der
+    Seite, um sie überall zu sehen.
+    """
+    return LanguageOut(language=await user_service.set_language(session, user, payload.language))

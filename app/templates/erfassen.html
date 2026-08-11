@@ -1,35 +1,39 @@
 {% extends "base.html" %}
 
-{% block title %}Erfassen{% endblock %}
+{% block title %}{{ t('new.title') }}{% endblock %}
 
 {% block content %}
-  <h1>Erfassen</h1>
-  <p class="sub">Buchung anlegen oder Belegbild hochladen.</p>
+  <h1>{{ t('new.title') }}</h1>
+  <p class="sub">{{ t('new.subtitle') }}</p>
 
   <form id="expense-form" autocomplete="off">
     <fieldset>
-      <legend>Buchung</legend>
+      <legend>{{ t('new.legend_transaction') }}</legend>
 
-      <div class="seg" role="group" aria-label="Vorzeichen">
-        <button type="button" id="sign-out" aria-pressed="true">Ausgabe</button>
-        <button type="button" id="sign-in" aria-pressed="false">Einnahme</button>
+      <div class="seg" role="group" aria-label="{{ t('common.sign_group') }}">
+        <button type="button" id="sign-out" aria-pressed="true">{{ t('common.expense') }}</button>
+        <button type="button" id="sign-in" aria-pressed="false">{{ t('common.income') }}</button>
       </div>
 
       <label>
-        Betrag in Euro
-        {# inputmode=decimal blendet auf iOS die Zifferntastatur mit Komma ein. #}
+        {{ t('new.amount_label') }}
+        {# inputmode=decimal blendet auf iOS die Zifferntastatur mit Trennzeichen ein. #}
         <input type="text" id="amount" inputmode="decimal" required
-               placeholder="19,99">
+               placeholder="{{ t('example.amount') }}">
       </label>
 
       <label>
-        Händler
-        <input type="text" id="merchant" required placeholder="Rewe">
+        {{ t('common.merchant') }}
+        <input type="text" id="merchant" required placeholder="{{ t('example.merchant') }}">
       </label>
 
       <div class="row">
         <label>
-          Zahlart
+          {{ t('common.payment_method') }}
+          {# Die Zahlarten stehen als Werte in transactions.payment_method und
+             sind damit Daten, keine Beschriftung: übersetzt entstünden für
+             dieselbe Karte zwei Werte, und die Buchungsliste zeigte je nach
+             Sprache eine andere Spalte. Sie bleiben deshalb wie eingetragen. #}
           <select id="payment_method" required>
             <option value="girocard">girocard</option>
             <option value="Bargeld">Bargeld</option>
@@ -40,8 +44,8 @@
           </select>
         </label>
         <label>
-          Kategorie
-          <input type="text" id="category" list="kategorien" placeholder="optional">
+          {{ t('common.category') }}
+          <input type="text" id="category" list="kategorien" placeholder="{{ t('common.optional') }}">
           {# Vokabular kommt jetzt vom Server (app/services/categories.py) statt
              fest im Markup zu stehen — dieselbe Liste wie auf der Prüfseite,
              ergänzt um alles, was schon einmal vergeben wurde. #}
@@ -52,37 +56,33 @@
       </div>
 
       <label>
-        Zeitpunkt
+        {{ t('new.booked_at') }}
         <input type="datetime-local" id="booked_at">
-        <span class="hint">Leer lassen für jetzt. Eingabe ist Ortszeit und wird
-          nach UTC umgerechnet.</span>
+        <span class="hint">{{ t('new.booked_at_hint') }}</span>
       </label>
 
       <label>
-        Notiz
-        <textarea id="note" rows="2" placeholder="optional"></textarea>
+        {{ t('common.note') }}
+        <textarea id="note" rows="2" placeholder="{{ t('common.optional') }}"></textarea>
       </label>
 
-      <button type="submit" id="expense-submit">Buchung anlegen</button>
+      <button type="submit" id="expense-submit">{{ t('new.submit') }}</button>
       <div id="expense-msg" hidden></div>
     </fieldset>
   </form>
 
   <form id="receipt-form" autocomplete="off">
     <fieldset>
-      <legend>Beleg</legend>
+      <legend>{{ t('new.legend_receipt') }}</legend>
       <label>
-        Bild oder Bilder
+        {{ t('new.files') }}
         {# Kein capture-Attribut: so lässt iOS die Wahl zwischen Kamera,
            Fotomediathek und Dateien statt direkt die Kamera zu öffnen. #}
         <input type="file" id="files" accept="image/*" multiple required>
       </label>
-      <button type="submit" id="receipt-submit">Hochladen</button>
+      <button type="submit" id="receipt-submit">{{ t('new.upload') }}</button>
       <div id="receipt-msg" hidden></div>
-      <p class="hint">
-        Dedupliziert über den sha256 des Inhalts — dasselbe Bild zweimal
-        hochzuladen legt nichts Neues an.
-      </p>
+      <p class="hint">{{ t('new.dedupe_hint') }}</p>
     </fieldset>
   </form>
 {% endblock %}
@@ -92,12 +92,16 @@
 (() => {
   "use strict";
 
+  const A = window.App;
+  const T = window.I18N.t;
   const $ = (id) => document.getElementById(id);
 
-  /* Kein Token mehr im Browser: der Ausweis ist das Sitzungscookie, das der
-     Server beim Anmelden gesetzt hat. Diese Seite hat historisch eine eigene
-     Kopie der Helfer aus base.html — sie bleibt, aber der Auth-Teil ist
-     ersatzlos weg statt doppelt. */
+  /* Diese Seite hatte historisch eine eigene Kopie der Helfer aus base.html.
+     Sie ist mit der Mehrsprachigkeit weggefallen: das Einlesen eines Betrags
+     hängt jetzt am Dezimaltrennzeichen der Sprache, und drei Kopien derselben
+     Regel wären genau der Driftfall, gegen den in diesem Projekt schon das
+     Wörterbuch und die Vorverarbeitung abgesichert sind. Alles läuft über
+     window.App — inklusive der 401-Umleitung, die A.api() ohnehin mitbringt. */
 
   /* ---------- Hilfen --------------------------------------------------- */
 
@@ -113,55 +117,6 @@
            `${h.slice(16, 20)}-${h.slice(20)}`;
   }
 
-  // Euro-Eingabe → Cent-Integer, ohne float. 19,99 ist als float nicht 19,99,
-  // und diese Ungenauigkeit soll die API gar nicht erst erreichen.
-  function eurosToCents(raw) {
-    const s = String(raw).trim().replace(/\s|\./g, "").replace(",", ".");
-    if (!/^\d+(\.\d+)?$/.test(s)) {
-      throw new Error("Betrag nicht lesbar — z. B. 19,99");
-    }
-    const [whole, frac = ""] = s.split(".");
-    let cents = BigInt(whole) * 100n + BigInt((frac + "00").slice(0, 2));
-    // Dritte Nachkommastelle kaufmännisch aufrunden, wie app/money.py.
-    if (Number(frac[2]) >= 5) cents += 1n;
-    if (cents > BigInt(Number.MAX_SAFE_INTEGER)) {
-      throw new Error("Betrag ist unrealistisch groß");
-    }
-    return Number(cents);
-  }
-
-  function formatCents(cents, currency = "EUR") {
-    const sign = cents < 0 ? "-" : "";
-    const abs = Math.abs(cents);
-    const whole = String(Math.floor(abs / 100)).replace(
-      /\B(?=(\d{3})+(?!\d))/g, ".");
-    return `${sign}${whole},${String(abs % 100).padStart(2, "0")} ${currency}`;
-  }
-
-  function show(el, text, ok) {
-    el.textContent = text;
-    el.className = `msg ${ok ? "ok" : "err"}`;
-    el.hidden = false;
-  }
-
-  async function describeError(res) {
-    if (res.status === 401) {
-      const back = encodeURIComponent(location.pathname);
-      location.href = `/login?next=${back}`;
-      return "Sitzung abgelaufen — weiter zur Anmeldung.";
-    }
-    let detail = "";
-    try {
-      const body = await res.json();
-      detail = typeof body.detail === "string"
-        ? body.detail
-        : JSON.stringify(body.detail ?? body);
-    } catch {
-      detail = await res.text();
-    }
-    return `Fehler ${res.status}: ${detail}`;
-  }
-
   /* ---------- Kategorie ------------------------------------------------- */
 
   /* Wie auf der Prüfseite: der Händler schlägt vor, geschrieben wird aber nur
@@ -173,7 +128,7 @@
   $("category").addEventListener("input", () => { categoryTouched = true; });
   $("merchant").addEventListener("input", () => {
     if (categoryTouched || $("category").value.trim()) return;
-    const guess = window.App.guessCategory($("merchant").value, MERCHANT_CATEGORIES);
+    const guess = A.guessCategory($("merchant").value, MERCHANT_CATEGORIES);
     if (guess) $("category").value = guess;
   });
 
@@ -200,11 +155,11 @@
 
     let amountCents;
     try {
-      amountCents = eurosToCents($("amount").value);
+      amountCents = A.eurosToCents($("amount").value);
     } catch (err) {
-      return show(msg, err.message, false);
+      return A.show(msg, err.message, false);
     }
-    if (amountCents === 0) return show(msg, "Betrag ist 0.", false);
+    if (amountCents === 0) return A.show(msg, T("amount_zero"), false);
 
     const payload = {
       merchant: $("merchant").value.trim(),
@@ -223,22 +178,20 @@
     const btn = $("expense-submit");
     btn.disabled = true;
     try {
-      const res = await fetch("/api/expenses", {
+      const res = await A.api("/api/expenses", {
         method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": idempotencyKey,
-        },
-        body: JSON.stringify(payload),
+        headers: { "Idempotency-Key": idempotencyKey },
+        json: payload,
       });
 
-      if (!res.ok) return show(msg, await describeError(res), false);
+      if (!res.ok) return A.show(msg, await A.describeError(res), false);
 
-      const t = await res.json();
-      const again = res.status === 200 ? " (war schon angelegt)" : "";
-      show(msg, `${formatCents(t.amount_cents, t.currency)} bei ` +
-                `${t.merchant} gespeichert${again}.`, true);
+      const created = await res.json();
+      A.show(msg, T("saved", {
+        amount: A.formatCents(created.amount_cents, created.currency),
+        merchant: created.merchant,
+        again: res.status === 200 ? T("again_existing") : "",
+      }), true);
 
       $("expense-form").reset();
       setSign(true);
@@ -247,7 +200,7 @@
       categoryTouched = false;
       idempotencyKey = uuid4();
     } catch (err) {
-      show(msg, `Netzwerkfehler: ${err.message}`, false);
+      A.show(msg, T("network_error", { message: err.message }), false);
     } finally {
       btn.disabled = false;
     }
@@ -259,35 +212,31 @@
     ev.preventDefault();
     const msg = $("receipt-msg");
     const files = $("files").files;
-    if (!files.length) return show(msg, "Keine Datei gewählt.", false);
+    if (!files.length) return A.show(msg, T("no_file"), false);
 
     const fd = new FormData();
     for (const f of files) fd.append("file", f);
 
     const btn = $("receipt-submit");
     btn.disabled = true;
-    show(msg, `Lade ${files.length} Datei(en) hoch…`, true);
+    A.show(msg, T("uploading", { count: files.length }), true);
     try {
       // Kein Content-Type setzen — den Multipart-Boundary macht der Browser.
-      const res = await fetch("/api/receipts", {
-        method: "POST",
-        credentials: "same-origin",
-        body: fd,
-      });
+      const res = await A.api("/api/receipts", { method: "POST", body: fd });
 
-      if (!res.ok) return show(msg, await describeError(res), false);
+      if (!res.ok) return A.show(msg, await A.describeError(res), false);
 
       const { attachments } = await res.json();
       const dupes = attachments.filter((a) => a.duplicate).length;
       const fresh = attachments.length - dupes;
       const parts = [];
-      if (fresh) parts.push(`${fresh} gespeichert`);
-      if (dupes) parts.push(`${dupes} schon bekannt`);
-      show(msg, `${parts.join(", ")}. OCR läuft im Hintergrund.`, true);
+      if (fresh) parts.push(T("upload_fresh", { count: fresh }));
+      if (dupes) parts.push(T("upload_known", { count: dupes }));
+      A.show(msg, T("upload_done", { parts: parts.join(", ") }), true);
 
       $("receipt-form").reset();
     } catch (err) {
-      show(msg, `Netzwerkfehler: ${err.message}`, false);
+      A.show(msg, T("network_error", { message: err.message }), false);
     } finally {
       btn.disabled = false;
     }

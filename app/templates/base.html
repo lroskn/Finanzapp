@@ -1,20 +1,40 @@
 <!doctype html>
-<html lang="de">
+{# lang kommt aus dem Kontext (app/web/views.py:_context). Es ist kein
+   Schmuck: Vorleseprogramme wählen danach die Aussprache, und der Browser
+   bietet die Übersetzung danach an. #}
+<html lang="{{ html_lang }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Finanzen{% endblock %}</title>
+  <title>{% block title %}{{ t('app.title') }}{% endblock %}</title>
   <style>
     /* Bewusst inline und ohne Framework: eine Datei weniger, die ausgeliefert
        werden muss, und nichts, was im LXC kaputtgehen kann. */
     :root {
       color-scheme: light dark;
+      /* --page ist der Seitengrund, --bg die Fläche *darauf* (Karten, Felder,
+         Dialoge). Getrennt, seit die Karten weiß auf einem hellen Echo der
+         Kopffarbe liegen — vorher war beides dasselbe Weiß. */
+      --page: #eef2f9;
       --bg: #ffffff;
-      --fg: #1a1a1a;
-      --muted: #6b7280;
-      --line: #e5e7eb;
+      --fg: #161c2b;
+      --muted: #5f6b85;
+      --line: #e3e8f1;
       --neg: #b91c1c;
       --pos: #15803d;
+      --shadow: 0 1px 2px rgba(20, 28, 48, .06), 0 14px 30px -18px rgba(20, 28, 48, .35);
+
+      /* Kopfblock der Auswertung: ein kühler, entsättigter Nachtblau-Verlauf,
+         oben dunkel, nach unten weicher. Bewusst kein Grau und keine
+         Signalfarbe — Rot und Grün bleiben den Beträgen in den Karten
+         vorbehalten, sonst verlieren sie ihre Bedeutung. */
+      --head-top: #171d33;
+      --head-bottom: #3b456b;
+      --head-fg: #ffffff;
+      --head-muted: rgba(255, 255, 255, .62);
+      --head-faint: rgba(255, 255, 255, .16);
+      /* Die Kurvenlinie: hell genug, um auf dem tiefsten Blau zu stehen. */
+      --curve: #d5deff;
 
       /* Ringfarben der Auswertung: eine Ordinal-Rampe in einem Hue, kräftig →
          hell mit fallendem Anteil. Bewusst keine acht bunten Kategoriefarben —
@@ -34,12 +54,19 @@
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #16181d;
-        --fg: #e8e8ea;
-        --muted: #9ca3af;
-        --line: #2c2f36;
+        --page: #0d1017;
+        --bg: #171b24;
+        --fg: #e8eaf0;
+        --muted: #98a2b8;
+        --line: #272d3a;
         --neg: #f87171;
         --pos: #4ade80;
+        --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 14px 30px -18px rgba(0, 0, 0, .8);
+
+        /* Derselbe Verlauf, eine Spur tiefer angesetzt: auf dunklem Grund
+           würde die helle Stufe von oben als Leuchtkasten wirken. */
+        --head-top: #10152a;
+        --head-bottom: #2b3455;
 
         /* Kein automatisches Umdrehen: eigene Stufen derselben Rampe, für den
            dunklen Grund ausgewählt und dagegen geprüft. */
@@ -55,14 +82,24 @@
     body {
       margin: 0;
       padding: 2rem 1rem;
-      background: var(--bg);
+      background: var(--page);
       color: var(--fg);
       font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      /* Der Kopfblock bricht mit 50vw aus der Inhaltsspalte aus; 50vw zählt die
+         Scrollleiste mit und liefe sonst um deren Breite über. `clip` statt
+         `hidden`, damit `position: sticky` auf anderen Seiten weiter greift. */
+      overflow-x: clip;
     }
     main { max-width: 60rem; margin: 0 auto; }
     h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
     .sub { color: var(--muted); font-size: .875rem; margin: 0 0 1.5rem; }
     .scroll { overflow-x: auto; }
+    /* Für Überschriften, die die Seitenstruktur tragen, aber im Bild schon
+       durch Gestaltung dastehen — auf der Auswertung ist das die große Zahl. */
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+    }
     table { width: 100%; border-collapse: collapse; font-size: .9rem; }
     th, td { padding: .55rem .6rem; text-align: left; border-bottom: 1px solid var(--line); }
     th { font-weight: 600; color: var(--muted); font-size: .78rem;
@@ -189,6 +226,138 @@
 
     /* ---- Auswertung ------------------------------------------------------ */
 
+    /* Kopfblock: Navigation, Kontext, Umschalter, die große Zahl und der
+       Saldoverlauf stehen in *einer* farbigen Fläche. Der Graph gehört dazu,
+       er liegt nicht darüber — die frühere Fassung ließ eine dünne Linie über
+       Karten und Text laufen, und genau das soll er nicht mehr. */
+    .head {
+      /* Aus der Inhaltsspalte bis an beide Fensterkanten: 50 % ist die halbe
+         Spalte, 50vw das halbe Fenster, die Differenz genau der Überhang. */
+      margin-inline: calc(50% - 50vw);
+      /* Hebt das obere Seitenpolster auf — der Block sitzt am Fensterrand. */
+      margin-top: -2rem;
+      padding-top: 1.5rem;
+      background: linear-gradient(180deg, var(--head-top) 0%, var(--head-bottom) 100%);
+      color: var(--head-fg);
+      overflow: hidden;
+    }
+    /* Wieder auf die Inhaltsspalte einrücken: 60rem Inhalt plus 2 × 1rem
+       Polster ergibt dieselbe Kante wie <main>, sonst stehen Kopf und Karten
+       um ein rem versetzt. */
+    .head-inner { max-width: 62rem; margin: 0 auto; padding-inline: 1rem; }
+
+    .head nav { margin-bottom: 1.75rem; }
+    .head nav a { color: var(--head-muted); }
+    .head nav a.active { color: var(--head-fg); }
+
+    .head-context {
+      margin: 0 0 .9rem; font-size: .76rem; color: var(--head-muted);
+      text-transform: uppercase; letter-spacing: .07em;
+    }
+    .head .filterbar { margin-bottom: 1.6rem; }
+    .head .filterbar .seg a {
+      background: rgba(255, 255, 255, .08); color: var(--head-muted);
+      border-color: var(--head-faint);
+    }
+    .head .filterbar .seg a.on {
+      background: var(--head-fg); color: var(--head-top); border-color: var(--head-fg);
+    }
+    .head .pager strong { color: var(--head-fg); }
+    .head .pager a, .head .pager .off {
+      color: var(--head-fg); border-color: var(--head-faint);
+    }
+    .head .pager .off { color: rgba(255, 255, 255, .25); }
+
+    /* Die eine Zahl, wegen der man die Seite aufmacht. Sie skaliert mit der
+       Fensterbreite, damit sie auf dem Telefon nicht umbricht. */
+    .head-hero { display: flex; flex-direction: column; gap: .35rem; }
+    .head-hero .k {
+      font-size: .76rem; color: var(--head-muted);
+      text-transform: uppercase; letter-spacing: .07em;
+    }
+    .head-value {
+      font-size: clamp(2.3rem, 8vw, 3.5rem); font-weight: 700;
+      line-height: 1.05; letter-spacing: -.02em;
+    }
+    .head-delta {
+      display: inline-flex; align-items: center; gap: .4rem;
+      font-size: .85rem; color: var(--head-muted);
+    }
+    .head-delta svg { flex: none; }
+
+    /* Der Graph: volle Blockbreite, bündig bis zur Unterkante. Höhe wächst mit
+       der Breite und wird nach beiden Seiten begrenzt — ohne Untergrenze wäre
+       er auf dem Telefon ein Strich, ohne Obergrenze auf dem Monitor ein
+       Plakat. */
+    .head-chart {
+      position: relative; margin-top: 1.5rem; height: clamp(10rem, 18vw, 14rem);
+      /* currentColor trägt die Kurvenfarbe in den Verlauf: eine CSS-Variable
+         in einem SVG-Attribut (stop-color="var(…)") wird nicht aufgelöst. */
+      color: var(--curve);
+    }
+    /* Ohne Daten bleibt nur ein ruhiger Auslauf der Fläche stehen. Eigene
+       Klasse statt :empty — Jinja lässt Leerraum im Element stehen, und der
+       zählt für :empty schon als Inhalt. */
+    .head-chart.flat { height: 3rem; margin-top: 2rem; }
+    .head-chart svg { display: block; width: 100%; height: 100%; }
+    .head-chart stop { stop-color: currentColor; }
+    /* Keine Achsen, kein Gitter, kein Rahmen: Fläche, Linie, Datumsmarken. */
+    .head-chart .line {
+      fill: none; stroke: var(--curve); stroke-width: 3;
+      stroke-linecap: round; stroke-linejoin: round;
+    }
+    /* Die Null bleibt als Orientierung, aber nur, wenn sie im Bild liegt. */
+    .head-chart .zero {
+      stroke: rgba(255, 255, 255, .2); stroke-width: 1; stroke-dasharray: 2 6;
+    }
+    /* Der letzte Punkt: gefüllter Kreis mit farbigem Ring, damit er sich von
+       der Fläche löst statt in ihr zu verschwinden. */
+    .head-point {
+      position: absolute; width: .55rem; height: .55rem; border-radius: 50%;
+      background: var(--head-fg); border: .2rem solid var(--head-bottom);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, .55);
+      transform: translate(-50%, -50%);
+    }
+    .head-point-label {
+      position: absolute; transform: translate(-50%, calc(-100% - .75rem));
+      font-size: .68rem; letter-spacing: .08em; text-transform: uppercase;
+      color: rgba(255, 255, 255, .78); white-space: nowrap;
+    }
+    /* Der letzte Punkt liegt konstruktionsbedingt 3 % vor der rechten Kante
+       (CURVE_INSET_X). Auf einem Telefon sind das keine 12 px, und ein
+       mittiges Fähnchen liefe über den Rand. Rechtsbündig an derselben Kante
+       steht seine rechte Ecke dann fast genau über dem Punkt. */
+    @media (max-width: 30rem) {
+      .head-point-label {
+        left: auto !important; right: .75rem;
+        transform: translate(0, calc(-100% - .75rem));
+      }
+    }
+    /* Die Datumsmarken sitzen *in* der Fläche, nicht darunter — zwischen dem
+       Tiefpunkt der Kurve (CURVE_PAD_BOTTOM) und dem Überstand der Karten.
+       `bottom: 0` auf den Marken selbst, damit sie von der Grundlinie nach
+       *oben* wachsen: sonst hinge die Schrift in den Kartenrand hinein. */
+    .head-ticks { position: absolute; inset: auto 0 2rem; height: 0; }
+    .head-ticks span {
+      position: absolute; bottom: 0; transform: translateX(-50%); white-space: nowrap;
+      font-size: .72rem; color: rgba(255, 255, 255, .55);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Gestaffelter Übergang: die Karten ragen ein Stück in die farbige Fläche
+       hinein. Der Überstand bleibt unter den Datumsmarken (2rem) — sonst
+       verdeckten die Karten die Beschriftung. */
+    .head + .tiles { margin-top: -1.6rem; position: relative; z-index: 1; }
+
+    /* Im Ausdruck kostet eine vollflächig dunkle Kopfzone nur Toner und macht
+       den Text unlesbar. */
+    @media print {
+      .head { margin: 0; padding: 0; background: none; color: var(--fg); }
+      .head-chart, .head nav { display: none; }
+      .head + .tiles { margin-top: 1rem; }
+      .card, .tile { box-shadow: none; }
+    }
+
     /* Eine Filterzeile über allem, was sie betrifft — nie ein Filter in einer
        einzelnen Diagrammkarte. */
     .filterbar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center;
@@ -210,7 +379,11 @@
     .pager .off { color: var(--line); }
     .hint.warn { color: var(--neg); }
 
-    .card { border: 1px solid var(--line); border-radius: 10px;
+    /* Karten liegen als eigene Fläche auf dem Seitengrund: weiß, weiche Ecken,
+       sehr dezenter Schatten. Der Rahmen bleibt als Haarlinie stehen — ohne
+       ihn zerfließt die Kante im dunklen Modus, wo der Schatten kaum trägt. */
+    .card { background: var(--bg); border: 1px solid var(--line); border-radius: 14px;
+            box-shadow: var(--shadow);
             padding: 1rem 1.1rem; margin-bottom: 1.25rem; }
     .card h2 { font-size: 1rem; margin: 0 0 .2rem; }
     .card h3 { font-size: .85rem; color: var(--muted); margin: 1.2rem 0 .4rem;
@@ -223,10 +396,10 @@
 
     /* Kennzahlen. Große Zahlen bekommen proportionale Ziffern —
        tabular-nums lässt sie in dieser Größe auseinanderfallen. */
-    .tiles { display: grid; grid-template-columns: repeat(4, 1fr);
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
              gap: .75rem; margin-bottom: 1.25rem; }
-    @media (max-width: 46rem) { .tiles { grid-template-columns: repeat(2, 1fr); } }
-    .tile { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .8rem;
+    .tile { background: var(--bg); border: 1px solid var(--line); border-radius: 14px;
+            box-shadow: var(--shadow); padding: .8rem .9rem;
             display: flex; flex-direction: column; gap: .15rem; }
     .tile .k { font-size: .72rem; color: var(--muted);
                text-transform: uppercase; letter-spacing: .04em; }
@@ -301,6 +474,51 @@
   </style>
 
   <script>
+  /* Die Texte und Zahlenformate für alles, was JS schreibt.
+
+     Serverseitig gerendert wie jeder andere Text dieser App: der Katalog liegt
+     in app/i18n/, und was hier ankommt, ist der Teil unter "js." — nichts
+     anderes verlässt den Server Richtung Browser. Ein zweiter Katalog in JS
+     wäre genau der Driftfall, gegen den in diesem Projekt schon das Wörterbuch
+     und die Vorverarbeitung abgesichert sind.
+
+     Das Zahlenformat kommt aus derselben Tabelle wie app/money.py. Deshalb
+     stimmt die Vorschau im Teilen-Dialog mit dem überein, was der Server
+     hinterher auf die Geteilt-Seite schreibt — und deshalb liest das
+     Eingabefeld auf einer englischen Oberfläche "1,234.56" statt es als
+     Tausendertrennung misszuverstehen. */
+  window.I18N = (() => {
+    "use strict";
+
+    const MESSAGES = {{ js_messages | tojson }};
+    const FORMAT = {
+      lang: {{ lang | tojson }},
+      group: {{ number_format.group | tojson }},
+      decimal: {{ number_format.decimal | tojson }},
+      money: {{ number_format.money | tojson }},
+    };
+
+    /* Dieselben zwei Regeln wie in app/i18n/__init__.py: bei `count` wird über
+       .one/.other gebeugt, und ein unbekannter Schlüssel gibt sich selbst
+       zurück statt zu werfen. Eine fehlende Übersetzung soll als "js.foo" im
+       Meldungsbalken stehen und nicht die Seite anhalten. */
+    function t(key, params) {
+      const p = params || {};
+      let lookup = key;
+      if ("count" in p && (key + ".one") in MESSAGES) {
+        lookup = p.count === 1 ? key + ".one" : key + ".other";
+      }
+      const template = MESSAGES[lookup];
+      if (template === undefined) return key;
+      return template.replace(/\{(\w+)\}/g, (whole, name) =>
+        name in p ? String(p[name]) : whole);
+    }
+
+    return { t, format: FORMAT };
+  })();
+  </script>
+
+  <script>
   /* Geteilte Helfer für alle Seiten, die gegen /api/* sprechen.
 
      Steht im <head> und nicht am Seitenende, damit die Definition **vor**
@@ -328,20 +546,32 @@
        weiterhin, aber nur noch für Dinge ohne Browser (iPhone-Shortcuts);
        einsehbar ist er unter /einstellungen. */
 
-    /* Euro-Eingabe → Cent-Integer, ohne float. 19,99 ist als float nicht
-       19,99, und diese Ungenauigkeit soll die API gar nicht erst erreichen.
-       Vorzeichen wird bewusst nicht mitgelesen — das setzt der Aufrufer. */
+    const T = window.I18N.t;
+    const FMT = window.I18N.format;
+
+    /* Eingabe → Cent-Integer, ohne float. 19,99 ist als float nicht 19,99, und
+       diese Ungenauigkeit soll die API gar nicht erst erreichen. Vorzeichen
+       wird bewusst nicht mitgelesen — das setzt der Aufrufer.
+
+       Trenn- und Dezimalzeichen kommen aus dem Sprachformat, nicht aus einem
+       festen Punkt/Komma: auf einer englischen Oberfläche tippt man "1,234.56",
+       und die deutsche Lesart machte daraus lautlos 123.456,00. Weil beide
+       Zeichen aus derselben Tabelle wie app/money.py stammen, ist die Lesart
+       hier immer die Umkehrung der Anzeige dort. */
     function eurosToCents(raw) {
-      const s = String(raw).trim().replace(/\s|\./g, "").replace(",", ".");
+      const s = String(raw).trim()
+        .replace(/\s/g, "")
+        .split(FMT.group).join("")
+        .split(FMT.decimal).join(".");
       if (!/^\d+(\.\d+)?$/.test(s)) {
-        throw new Error("Betrag nicht lesbar — z. B. 19,99");
+        throw new Error(T("amount_unreadable"));
       }
       const [whole, frac = ""] = s.split(".");
       let cents = BigInt(whole) * 100n + BigInt((frac + "00").slice(0, 2));
       // Dritte Nachkommastelle kaufmännisch aufrunden, wie app/money.py.
       if (Number(frac[2]) >= 5) cents += 1n;
       if (cents > BigInt(Number.MAX_SAFE_INTEGER)) {
-        throw new Error("Betrag ist unrealistisch groß");
+        throw new Error(T("amount_too_large"));
       }
       return Number(cents);
     }
@@ -350,13 +580,15 @@
       const sign = cents < 0 ? "-" : "";
       const abs = Math.abs(cents);
       const whole = String(Math.floor(abs / 100)).replace(
-        /\B(?=(\d{3})+(?!\d))/g, ".");
-      return `${sign}${whole},${String(abs % 100).padStart(2, "0")} ${currency}`;
+        /\B(?=(\d{3})+(?!\d))/g, FMT.group);
+      const amount =
+        `${sign}${whole}${FMT.decimal}${String(abs % 100).padStart(2, "0")}`;
+      return FMT.money.replace("{amount}", amount).replace("{currency}", currency);
     }
 
-    // Cent → "19,99" für Eingabefelder, ohne Währung und ohne Tausenderpunkt.
+    // Cent → "19,99" für Eingabefelder, ohne Währung und ohne Tausendertrenner.
     const centsToInput = (cents) =>
-      `${Math.floor(Math.abs(cents) / 100)},` +
+      `${Math.floor(Math.abs(cents) / 100)}${FMT.decimal}` +
       String(Math.abs(cents) % 100).padStart(2, "0");
 
     /* Händlername → Kategorie der Buchung (nicht Warengruppe — die hängt an
@@ -395,7 +627,7 @@
 
     async function describeError(res) {
       if (res.status === 401) {
-        return "Sitzung abgelaufen — bitte neu anmelden.";
+        return T("session_expired");
       }
       let detail = "";
       try {
@@ -406,7 +638,7 @@
       } catch {
         detail = await res.text();
       }
-      return `Fehler ${res.status}: ${detail}`;
+      return T("error", { status: res.status, detail });
     }
 
     /* Einziger Weg zur API. Das Sitzungscookie geht automatisch mit
@@ -444,20 +676,12 @@
 <body>
   <main>
     {# Ohne Anmeldung gibt es nichts zu navigieren — jedes Ziel würde nur auf
-       die Anmeldeseite zurückwerfen. #}
-    {% if user %}
-    <nav>
-      <a href="/" {% if page == "auswertung" %}class="active"{% endif %}>Auswertung</a>
-      <a href="/buchungen" {% if page == "buchungen" %}class="active"{% endif %}>Buchungen</a>
-      <a href="/geteilt" {% if page == "geteilt" %}class="active"{% endif %}>Geteilt</a>
-      <a href="/neu" {% if page == "neu" %}class="active"{% endif %}>Erfassen</a>
-      <a href="/pruefen" {% if page == "pruefen" %}class="active"{% endif %}>Prüfen</a>
-      {% if user %}
-        <a class="nav-me {% if page == "einstellungen" %}active{% endif %}"
-           href="/einstellungen" title="Einstellungen">{{ user.label }}</a>
-      {% endif %}
-    </nav>
-    {% endif %}
+       die Anmeldeseite zurückwerfen. Seiten, die die Navigation woanders
+       unterbringen, leeren den Block: die Auswertung stellt sie in ihren
+       dunklen Kopfblock. #}
+    {% block nav %}
+      {% if user %}{% include "_nav.html" %}{% endif %}
+    {% endblock %}
     {% block content %}{% endblock %}
   </main>
 

@@ -25,6 +25,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, utcnow
 from app.db.uuid7 import uuid7
+from app.i18n import DEFAULT_LANGUAGE
 
 if TYPE_CHECKING:
     pass
@@ -62,6 +63,14 @@ class User(TimestampMixin, Base):
     public_id: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
 
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+
+    # Die Oberflächensprache dieses Kontos. Text statt Enum, wie alle
+    # Statuswerte in dieser App; gültig ist, was app/i18n kennt, und ein
+    # unbekannter Wert fällt beim Lesen still auf Deutsch zurück statt eine
+    # Seite abzuräumen. Der server_default trägt Konten, die die CLI anlegt.
+    language: Mapped[str] = mapped_column(
+        Text, nullable=False, default=DEFAULT_LANGUAGE, server_default=DEFAULT_LANGUAGE
+    )
 
     api_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     api_token_prefix: Mapped[str] = mapped_column(Text, nullable=False)

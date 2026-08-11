@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import i18n
 from app.db.base import utcnow
 from app.models.user import UNUSABLE_PASSWORD, User
 
@@ -210,12 +211,18 @@ async def create_user(
     password: str | None = None,
     display_name: str | None = None,
     api_token: str | None = None,
+    language: str | None = None,
 ) -> User:
     """Legt einen Benutzer an und gibt ihn zurück.
 
     Ohne ``password`` bekommt er den unbenutzbaren Hash und kann sich erst
     nach ``set_password`` anmelden. Sein API-Token gilt trotzdem — das ist der
     Zustand, in dem die Migration den übernommenen Altbestand hinterlässt.
+
+    ``language`` ist die Oberflächensprache des neuen Kontos; ohne Angabe
+    Deutsch. Anders als ``set_language`` wird hier **nicht** hart geprüft,
+    sondern normalisiert: das Konto entsteht auf der Kommandozeile, und ein
+    vertipptes ``--sprache`` soll kein halb angelegtes Konto hinterlassen.
     """
     normalized = normalize_handle(handle)
     if not normalized:
@@ -231,6 +238,7 @@ async def create_user(
             password_hash=hash_password(password) if password else UNUSABLE_PASSWORD,
             api_token=token,
             api_token_prefix=token_prefix(token),
+            language=i18n.normalize(language),
         )
         session.add(user)
         try:
@@ -259,6 +267,24 @@ async def set_password(session: AsyncSession, user: User, password: str) -> None
         raise ValueError("Passwort darf nicht leer sein")
     user.password_hash = hash_password(password)
     await session.commit()
+
+
+async def set_language(session: AsyncSession, user: User, language: str) -> str:
+    """Stellt die Oberflächensprache dieses Kontos um.
+
+    Prüft **hart** gegen ``i18n.LANGUAGES``, statt wie beim Lesen still auf
+    Deutsch zurückzufallen: hier hat jemand ausdrücklich etwas gewählt, und
+    eine Auswahl, die stumm etwas anderes speichert, als sie anzeigt, ist
+    schlimmer als eine Fehlermeldung.
+    """
+    if language not in i18n.LANGUAGES:
+        raise ValueError(i18n.t("error.unknown_language", user.language, language=language))
+
+    user.language = language
+    await session.commit()
+    await session.refresh(user)
+    log.info("Sprache für %s auf %s gestellt", user.handle, language)
+    return user.language
 
 
 async def rotate_token(session: AsyncSession, user: User) -> str:

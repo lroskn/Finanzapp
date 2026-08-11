@@ -1,96 +1,112 @@
 {% extends "base.html" %}
 
-{% block title %}Einstellungen{% endblock %}
+{% block title %}{{ t('settings.title') }}{% endblock %}
 
 {% block content %}
-  <h1>Einstellungen</h1>
-  <p class="sub">{{ user.label }} · angemeldet als <code>{{ user.handle }}</code></p>
+  <h1>{{ t('settings.title') }}</h1>
+  <p class="sub">
+    {{ user.label }} · {{ t('settings.signed_in_as') }} <code>{{ user.handle }}</code>
+  </p>
 
   {# ----------------------------------------------------------------- ID #}
   <fieldset>
-    <legend>Benutzer-ID</legend>
-    <p class="hint" style="margin-bottom:.6rem">
-      Das ist deine Kennung zum Teilen. Gib sie weiter, wenn jemand eine
-      Buchung mit dir teilen soll — es gibt bewusst keine Benutzerliste, in der
-      man sich gegenseitig findet.
-    </p>
+    <legend>{{ t('settings.public_id') }}</legend>
+    <p class="hint" style="margin-bottom:.6rem">{{ t('settings.public_id_hint') }}</p>
     <div class="idrow">
       <code class="bigid" id="public-id">{{ user.public_id }}</code>
-      <button type="button" class="ghost" data-copy="public-id">Kopieren</button>
+      <button type="button" class="ghost" data-copy="public-id">{{ t('common.copy') }}</button>
+    </div>
+  </fieldset>
+
+  {# ------------------------------------------------------------- Sprache #}
+  {#  Die Sprache hängt am Konto und nicht am Browser: sie soll dieselbe sein,
+      egal ob jemand am Telefon oder am Rechner sitzt. Gespeichert wird über
+      dieselbe API wie alles andere auf dieser Seite — kein serverseitiges
+      Formular-POST, das wäre der zweite Schreibweg, den CLAUDE.md ausschließt. #}
+  <fieldset>
+    <legend>{{ t('settings.language') }}</legend>
+    <p class="hint" style="margin-bottom:.6rem">{{ t('settings.language_hint') }}</p>
+    <div class="idrow">
+      <select id="language" style="flex:1; min-width:12rem">
+        {% for code, label in languages %}
+          <option value="{{ code }}" {% if code == lang %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button type="button" class="ghost" id="save-language">
+        {{ t('settings.language_submit') }}
+      </button>
     </div>
   </fieldset>
 
   {# -------------------------------------------------------------- Token #}
   <fieldset>
-    <legend>API-Token</legend>
-    <p class="hint" style="margin-bottom:.6rem">
-      Für Zugriffe ohne Browser — iPhone-Shortcuts, <code>curl</code>, Skripte.
-      Als Header mitschicken: <code>Authorization: Bearer &lt;token&gt;</code>.
-      Im Browser brauchst du ihn nicht; dort zählt deine Anmeldung.
-    </p>
+    <legend>{{ t('settings.token') }}</legend>
+    <p class="hint" style="margin-bottom:.6rem">{{ t('settings.token_hint_html') | safe }}</p>
 
     <div class="idrow">
       <code class="token" id="token-value" data-hidden="1">••••••••••••••••••••••••</code>
-      <button type="button" class="ghost" id="reveal">Anzeigen</button>
-      <button type="button" class="ghost" id="copy-token" hidden>Kopieren</button>
+      {# Beide Beschriftungen hängen als data-Attribut am Knopf, statt im
+         JS-Katalog zu stehen: sie gehören zu dieser einen Schaltfläche, und so
+         steht der Text dort, wo er auch gerendert wird. #}
+      <button type="button" class="ghost" id="reveal"
+              data-show="{{ t('settings.reveal') }}"
+              data-hide="{{ t('settings.hide') }}">{{ t('settings.reveal') }}</button>
+      <button type="button" class="ghost" id="copy-token" hidden>{{ t('common.copy') }}</button>
     </div>
-    <p class="hint">Erzeugt am {{ user.api_token_created_at.strftime("%d.%m.%Y") }}.</p>
+    <p class="hint">
+      {{ t('settings.token_created', date=user.api_token_created_at | datum) }}
+    </p>
 
     <details class="danger">
-      <summary>Token erneuern</summary>
-      <p class="hint">
-        Der alte Token gilt danach <strong>sofort</strong> nicht mehr. Jeder
-        eingerichtete Shortcut muss neu befüllt werden. Deine Anmeldung im
-        Browser bleibt bestehen — das sind zwei verschiedene Dinge.
-      </p>
-      <button type="button" class="ghost warn" id="rotate">Token jetzt erneuern</button>
+      <summary>{{ t('settings.rotate_summary') }}</summary>
+      <p class="hint">{{ t('settings.rotate_hint_html') | safe }}</p>
+      <button type="button" class="ghost warn" id="rotate">{{ t('settings.rotate_button') }}</button>
     </details>
   </fieldset>
 
   {# ----------------------------------------------------------- Passwort #}
   <fieldset>
-    <legend>Passwort</legend>
+    <legend>{{ t('settings.password') }}</legend>
     {% if not has_password %}
       <p class="msg err" style="margin-top:0">
-        Für dieses Konto ist noch kein Passwort gesetzt. Anmelden geht erst
-        nach <code>python -m app.users passwd {{ user.handle }}</code>.
+        {{ t('settings.no_password_html', handle=user.handle) | safe }}
       </p>
     {% endif %}
     <form id="pw-form">
       <label>
-        Aktuelles Passwort
+        {{ t('settings.password_current') }}
         <input id="pw-current" type="password" autocomplete="current-password" required>
       </label>
       <label>
-        Neues Passwort <span class="hint">(mindestens 8 Zeichen)</span>
+        {{ t('settings.password_new') }} <span class="hint">{{ t('settings.password_min') }}</span>
         <input id="pw-new" type="password" autocomplete="new-password"
                minlength="8" required>
       </label>
-      <button type="submit" class="ghost">Passwort ändern</button>
+      <button type="submit" class="ghost">{{ t('settings.password_submit') }}</button>
     </form>
   </fieldset>
 
   {# --------------------------------------------------------- Sitzungen #}
   <fieldset>
-    <legend>Angemeldete Geräte</legend>
+    <legend>{{ t('settings.devices') }}</legend>
     <div class="scroll">
       <table>
         <thead>
           <tr>
-            <th>Gerät</th>
-            <th>Zuletzt gesehen</th>
-            <th>Läuft ab</th>
+            <th>{{ t('settings.device') }}</th>
+            <th>{{ t('settings.last_seen') }}</th>
+            <th>{{ t('settings.expires') }}</th>
           </tr>
         </thead>
         <tbody>
           {% for row, current in sessions %}
             <tr>
               <td>
-                {{ row.user_agent or "Unbekannt" }}
-                {% if current %}<span class="tag">diese Sitzung</span>{% endif %}
+                {{ row.user_agent or t('settings.device_unknown') }}
+                {% if current %}<span class="tag">{{ t('settings.this_session') }}</span>{% endif %}
               </td>
-              <td class="date">{{ row.last_seen_at.strftime("%d.%m.%Y %H:%M") }} UTC</td>
-              <td class="date">{{ row.expires_at.strftime("%d.%m.%Y") }}</td>
+              <td class="date">{{ row.last_seen_at | zeitpunkt }} UTC</td>
+              <td class="date">{{ row.expires_at | datum }}</td>
             </tr>
           {% endfor %}
         </tbody>
@@ -98,9 +114,9 @@
     </div>
 
     <div class="row" style="margin-top:1rem">
-      <button type="button" class="ghost" id="logout">Abmelden</button>
+      <button type="button" class="ghost" id="logout">{{ t('settings.logout') }}</button>
       <button type="button" class="ghost warn" id="logout-all">
-        Auf allen anderen Geräten abmelden
+        {{ t('settings.logout_all') }}
       </button>
     </div>
   </fieldset>
@@ -120,6 +136,9 @@
     button.ghost.warn { color: var(--neg); border-color: var(--neg); }
     details.danger { margin-top: 1rem; }
     details.danger summary { font-size: .8rem; color: var(--muted); cursor: pointer; }
+    /* Die Sprachauswahl bekommt kein margin-top wie die Formularfelder: sie
+       steht in einer Zeile neben ihrem Knopf, nicht unter einem Label. */
+    #language { margin-top: 0; }
   </style>
 {% endblock %}
 
@@ -128,6 +147,7 @@
 (() => {
   "use strict";
   const A = window.App;
+  const T = window.I18N.t;
   const $ = (id) => document.getElementById(id);
   const msg = () => $("msg");
 
@@ -147,17 +167,18 @@
 
   $("reveal").addEventListener("click", async () => {
     const el = $("token-value");
+    const button = $("reveal");
     if (el.dataset.hidden === "0") {
       el.textContent = "••••••••••••••••••••••••";
       el.dataset.hidden = "1";
-      $("reveal").textContent = "Anzeigen";
+      button.textContent = button.dataset.show;
       $("copy-token").hidden = true;
       return;
     }
     try {
       el.textContent = await fetchToken();
       el.dataset.hidden = "0";
-      $("reveal").textContent = "Verbergen";
+      button.textContent = button.dataset.hide;
       $("copy-token").hidden = false;
     } catch (err) {
       A.show(msg(), err.message, false);
@@ -167,30 +188,30 @@
   async function copy(text, label) {
     try {
       await navigator.clipboard.writeText(text);
-      A.show(msg(), `${label} kopiert.`, true);
+      A.show(msg(), T("copied", { label }), true);
     } catch {
       /* Ohne HTTPS gibt es in manchen Browsern keine Zwischenablage. Dann
          wenigstens markieren, damit Strg-C funktioniert — eine Fehlermeldung
          allein hülfe hier niemandem weiter. */
-      A.show(msg(), `${label} konnte nicht kopiert werden — bitte markieren.`, false);
+      A.show(msg(), T("copy_failed", { label }), false);
     }
   }
 
   document.querySelectorAll("[data-copy]").forEach((btn) => {
     btn.addEventListener("click", () =>
-      copy($(btn.dataset.copy).textContent.trim(), "Benutzer-ID"));
+      copy($(btn.dataset.copy).textContent.trim(), T("public_id")));
   });
 
   $("copy-token").addEventListener("click", async () => {
     try {
-      await copy(await fetchToken(), "Token");
+      await copy(await fetchToken(), T("token"));
     } catch (err) {
       A.show(msg(), err.message, false);
     }
   });
 
   $("rotate").addEventListener("click", async () => {
-    if (!confirm("Neuen Token erzeugen? Der alte gilt sofort nicht mehr.")) return;
+    if (!confirm(T("rotate_confirm"))) return;
     const res = await A.api("/api/me/token", { method: "POST" });
     if (!res.ok) return A.show(msg(), await A.describeError(res), false);
 
@@ -198,9 +219,22 @@
     const el = $("token-value");
     el.textContent = tokenValue;
     el.dataset.hidden = "0";
-    $("reveal").textContent = "Verbergen";
+    $("reveal").textContent = $("reveal").dataset.hide;
     $("copy-token").hidden = false;
-    A.show(msg(), "Neuer Token erzeugt — jetzt in die Shortcuts übertragen.", true);
+    A.show(msg(), T("token_rotated"), true);
+  });
+
+  /* Nach dem Speichern neu laden statt die Beschriftungen im DOM zu tauschen:
+     die Seite besteht fast nur aus Text, und ihn hier ein zweites Mal — in JS,
+     aus einem zweiten Katalog — zusammenzusetzen wäre genau die Doppelung, die
+     der Serverrender vermeidet. */
+  $("save-language").addEventListener("click", async () => {
+    const res = await A.api("/api/me/language", {
+      method: "POST",
+      json: { language: $("language").value },
+    });
+    if (!res.ok) return A.show(msg(), await A.describeError(res), false);
+    location.reload();
   });
 
   $("pw-form").addEventListener("submit", async (event) => {
@@ -212,13 +246,13 @@
     if (!res.ok) return A.show(msg(), await A.describeError(res), false);
 
     $("pw-form").reset();
-    A.show(msg(), "Passwort geändert.", true);
+    A.show(msg(), T("password_changed"), true);
   });
 
   $("logout").addEventListener("click", () => A.logout());
 
   $("logout-all").addEventListener("click", async () => {
-    if (!confirm("Alle anderen Geräte abmelden?")) return;
+    if (!confirm(T("logout_all_confirm"))) return;
     const res = await A.api("/api/auth/logout-all", { method: "POST" });
     if (!res.ok) return A.show(msg(), await A.describeError(res), false);
     location.reload();

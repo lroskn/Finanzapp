@@ -1,0 +1,18 @@
+{# Die Navigation, damit sie an zwei Orten stehen kann: normal oben in <main>,
+   auf der Auswertung innerhalb des dunklen Kopfblocks. Eine zweite Kopie der
+   Linkliste wäre der klassische Driftfall — ein neuer Punkt landet in einer
+   der beiden und fehlt auf der Hälfte der Seiten.
+
+   Die Adressen bleiben deutsch (/neu, /pruefen, /geteilt), auch auf einer
+   englischen Oberfläche. Sie sind kein Text, sondern Adressen: übersetzt
+   bräuchte jede Seite drei davon plus Umleitungen, und ein Lesezeichen zeigte
+   nach dem Sprachwechsel ins Leere. #}
+<nav>
+  <a href="/" {% if page == "auswertung" %}class="active"{% endif %}>{{ t('nav.report') }}</a>
+  <a href="/buchungen" {% if page == "buchungen" %}class="active"{% endif %}>{{ t('nav.transactions') }}</a>
+  <a href="/geteilt" {% if page == "geteilt" %}class="active"{% endif %}>{{ t('nav.shared') }}</a>
+  <a href="/neu" {% if page == "neu" %}class="active"{% endif %}>{{ t('nav.new') }}</a>
+  <a href="/pruefen" {% if page == "pruefen" %}class="active"{% endif %}>{{ t('nav.review') }}</a>
+  <a class="nav-me {% if page == "einstellungen" %}active{% endif %}"
+     href="/einstellungen" title="{{ t('nav.settings') }}">{{ user.label }}</a>
+</nav>

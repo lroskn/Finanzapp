@@ -1,7 +1,7 @@
 {# Teilen-Dialog. Wird von den Seiten eingebunden, die eine Buchung zum Teilen
    anbieten, und von App.Teilen (unten) geöffnet.
 
-   Zwei Dinge, die hier bewusst so sind:
+   Drei Dinge, die hier bewusst so sind:
 
    * **Keine Benutzerliste.** Das Feld nimmt eine Benutzer-ID entgegen, die man
      vom Gegenüber bekommen hat. Die Chips darunter sind kein Verzeichnis,
@@ -12,21 +12,26 @@
      der Geteilt-Seite. Gerechnet wird dafür in JS — gespeichert wird aber der
      Wert, den der Server aus demselben Modus errechnet. Die Anzeige ist eine
      Vorschau, keine Quelle.
+   * **Die Elementauswahl ist optional und steht auf „alles".** Wer nichts
+     anfasst, teilt die ganze Buchung — genau wie bisher. Erst ein
+     abgewähltes Häkchen macht daraus einen Anteil an einzelnen Elementen.
+     Die Liste selbst kommt fertig aus dem Markup der Seite (`share-items-…`),
+     damit die Beträge darin im Template formatiert werden und nicht in JS.
 #}
-<dialog id="teilen" aria-label="Buchung teilen">
-  <h2>Buchung teilen</h2>
+<dialog id="teilen" aria-label="{{ t('share.title') }}">
+  <h2>{{ t('share.title') }}</h2>
   <p class="sub" id="teilen-context">—</p>
 
   <label>
-    Benutzer-ID der anderen Person
+    {{ t('share.public_id_label') }}
     <input id="teilen-id" maxlength="16" autocapitalize="characters"
-           autocorrect="off" spellcheck="false" placeholder="z. B. K7M2Q"
+           autocorrect="off" spellcheck="false" placeholder="{{ t('example.public_id') }}"
            style="letter-spacing:.12em; text-transform:uppercase">
   </label>
 
   {% if recent_counterparts %}
     <div class="chips" id="teilen-recent">
-      <span class="hint" style="align-self:center">Zuletzt:</span>
+      <span class="hint" style="align-self:center">{{ t('share.recent') }}</span>
       {% for c in recent_counterparts %}
         <button type="button" class="chip" data-pick="{{ c.public_id }}">
           {{ c.label }}
@@ -35,37 +40,77 @@
     </div>
   {% endif %}
 
+  <fieldset id="teilen-items-box" hidden>
+    <legend>{{ t('share.items_legend') }}</legend>
+    <div class="row" style="margin-bottom:.6rem">
+      <button type="button" class="chip" data-select="all">{{ t('share.items_all') }}</button>
+      <button type="button" class="chip" data-select="none">{{ t('share.items_none') }}</button>
+    </div>
+    <div id="teilen-items"></div>
+  </fieldset>
+
   <div class="seg" style="margin-top:1rem">
-    <button type="button" data-mode="even" aria-pressed="true">50/50</button>
-    <button type="button" data-mode="full" aria-pressed="false">Voll erstatten</button>
-    <button type="button" data-mode="reverse" aria-pressed="false">Ich schulde</button>
+    <button type="button" data-mode="even" aria-pressed="true">{{ t('share.mode_even') }}</button>
+    <button type="button" data-mode="full" aria-pressed="false">{{ t('share.mode_full') }}</button>
+    <button type="button" data-mode="reverse" aria-pressed="false">{{ t('share.mode_reverse') }}</button>
   </div>
   <p class="hint" id="teilen-preview">—</p>
 
   <label>
-    Notiz <span class="hint">(freiwillig)</span>
+    {{ t('common.note') }} <span class="hint">{{ t('share.note_optional') }}</span>
     <input id="teilen-note" maxlength="200">
   </label>
 
   <div class="row" style="margin-top:1rem">
-    <button type="button" id="teilen-submit">Teilen</button>
+    <button type="button" id="teilen-submit">{{ t('share.submit') }}</button>
     <button type="button" class="chip" id="teilen-cancel"
-            style="flex:0 0 auto; padding:.7rem 1rem">Abbrechen</button>
+            style="flex:0 0 auto; padding:.7rem 1rem">{{ t('common.cancel') }}</button>
   </div>
 
   <div id="teilen-msg" hidden></div>
+
+  <style>
+    #teilen-items { max-height: 14rem; overflow-y: auto; }
+    label.pick { display: flex; gap: .5rem; align-items: baseline; margin: 0 0 .35rem;
+                 font-size: .8rem; color: var(--fg); }
+    label.pick input { width: auto; margin: 0; }
+    .pick-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pick-amount { font-variant-numeric: tabular-nums; color: var(--muted); }
+  </style>
 </dialog>
 
 <script>
 (() => {
   "use strict";
   const A = window.App;
+  const T = window.I18N.t;
   const dialog = document.getElementById("teilen");
   if (!dialog) return;
 
   const $ = (id) => document.getElementById(id);
+  const box = $("teilen-items-box");
   let current = null;   // { id, amount, currency, merchant }
   let mode = "even";
+
+  /* Die angehakten Elemente. Leer, solange die Buchung gar keine hat — dann
+     bezieht sich der Anteil auf die Buchung als Ganzes. */
+  function checked() {
+    return [...$("teilen-items").querySelectorAll("input[data-item]")].filter((i) => i.checked);
+  }
+
+  function hasPicker() {
+    return !box.hidden;
+  }
+
+  /* Worauf sich der Anteil bezieht: die Summe der angehakten Elemente, sonst
+     der Buchungsbetrag. Ist alles angehakt, kommt bei einem gebuchten Beleg
+     dasselbe heraus — die Summenklammer erzwingt es. */
+  function baseCents() {
+    if (!hasPicker()) return current.amount;
+    const picked = checked();
+    if (picked.length === 0) return 0;
+    return picked.reduce((sum, i) => sum + Number(i.dataset.total), 0);
+  }
 
   /* Spiegelt app/services/shares.py:amount_for_mode(). Reine Vorschau — was
      gespeichert wird, rechnet der Server aus demselben Modus noch einmal
@@ -73,18 +118,32 @@
      Cent-Rundung folgt trotzdem derselben Regel (kaufmännisch, zulasten des
      Besitzers). */
   function previewCents() {
-    const magnitude = -current.amount;
+    const magnitude = -baseCents();
     if (mode === "full") return magnitude;
     if (mode === "reverse") return -magnitude;
     return Math.sign(magnitude) * Math.round(Math.abs(magnitude) / 2);
   }
 
   function renderPreview() {
+    const who = $("teilen-id").value.trim().toUpperCase() || T("share_other_person");
+    if (hasPicker() && checked().length === 0) {
+      $("teilen-preview").textContent = T("share_needs_items");
+      return;
+    }
     const cents = previewCents();
-    const who = $("teilen-id").value.trim().toUpperCase() || "die andere Person";
     $("teilen-preview").textContent = cents >= 0
-      ? `${who} schuldet dir dann ${A.formatCents(cents, current.currency)}.`
-      : `Du schuldest ${who} dann ${A.formatCents(-cents, current.currency)}.`;
+      ? T("share_owes_you", { who, amount: A.formatCents(cents, current.currency) })
+      : T("share_you_owe", { who, amount: A.formatCents(-cents, current.currency) });
+  }
+
+  function fillItems(transactionId) {
+    const template = document.getElementById(`share-items-${transactionId}`);
+    $("teilen-items").replaceChildren(
+      template ? template.content.cloneNode(true) : document.createDocumentFragment()
+    );
+    // Ohne teilbare Elemente gar keine Auswahl zeigen: ein leeres Kästchen
+    // sähe aus, als fehlte etwas.
+    box.hidden = !template;
   }
 
   function open(button) {
@@ -98,8 +157,9 @@
     for (const b of dialog.querySelectorAll("[data-mode]")) {
       b.setAttribute("aria-pressed", String(b.dataset.mode === "even"));
     }
+    fillItems(current.id);
     $("teilen-context").textContent =
-      `${current.merchant || "Buchung"} · ${A.formatCents(current.amount, current.currency)}`;
+      `${current.merchant || T("transaction")} · ${A.formatCents(current.amount, current.currency)}`;
     $("teilen-id").value = "";
     $("teilen-note").value = "";
     $("teilen-msg").hidden = true;
@@ -111,7 +171,7 @@
   document.addEventListener("click", (event) => {
     const trigger = event.target.closest("[data-share]");
     if (trigger) {
-      // Sonst öffnet der Klick zusätzlich das Positionsfenster der Zeile.
+      // Sonst öffnet der Klick zusätzlich das Elementfenster der Zeile.
       event.stopPropagation();
       event.preventDefault();
       open(trigger);
@@ -135,6 +195,19 @@
     });
   });
 
+  dialog.querySelectorAll("[data-select]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const on = b.dataset.select === "all";
+      for (const input of $("teilen-items").querySelectorAll("input[data-item]")) {
+        input.checked = on;
+      }
+      renderPreview();
+    });
+  });
+
+  // Die Häkchen entstehen erst beim Öffnen, ein Listener pro Kästchen ginge
+  // also jedes Mal neu ans DOM. Einer am Container reicht.
+  $("teilen-items").addEventListener("change", renderPreview);
   $("teilen-id").addEventListener("input", renderPreview);
   $("teilen-cancel").addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", (ev) => { if (ev.target === dialog) dialog.close(); });
@@ -142,17 +215,32 @@
   $("teilen-submit").addEventListener("click", async () => {
     const publicId = $("teilen-id").value.trim();
     if (!publicId) {
-      A.show($("teilen-msg"), "Bitte die Benutzer-ID der anderen Person eintragen.", false);
+      A.show($("teilen-msg"), T("share_needs_id"), false);
       return;
+    }
+
+    const picked = hasPicker() ? checked() : [];
+    if (hasPicker() && picked.length === 0) {
+      A.show($("teilen-msg"), T("share_needs_items"), false);
+      return;
+    }
+
+    const payload = {
+      counterpart_public_id: publicId,
+      mode,
+      note: $("teilen-note").value.trim() || null,
+    };
+    /* Nur mitschicken, wenn wirklich eingegrenzt wurde. „Alles angehakt" ist
+       die ganze Buchung, und die soll auch dann gemeint sein, wenn die
+       Elemente nicht ganz auf den Buchungsbetrag aufgehen. */
+    const all = $("teilen-items").querySelectorAll("input[data-item]").length;
+    if (picked.length && picked.length < all) {
+      payload.line_item_ids = picked.map((i) => i.dataset.item);
     }
 
     const res = await A.api(`/api/expenses/${current.id}/share`, {
       method: "POST",
-      json: {
-        counterpart_public_id: publicId,
-        mode,
-        note: $("teilen-note").value.trim() || null,
-      },
+      json: payload,
     });
 
     if (!res.ok) {

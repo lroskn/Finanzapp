@@ -16,7 +16,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from app.api.deps import CurrentUser, SessionDep
+from app import i18n
+from app.api.deps import CurrentLanguage, CurrentUser, SessionDep
 from app.models.share import ExpenseShare
 from app.models.user import User
 from app.schemas.auth import BalanceOut, ShareCounterpart, ShareCreate, ShareOut
@@ -49,6 +50,7 @@ def _to_out(share: ExpenseShare, me: uuid.UUID) -> ShareOut:
         currency=share.transaction.currency,
         transaction_amount_cents=share.transaction.amount_cents,
         is_owner=share.owner_id == me,
+        item_count=len(share.items),
     )
 
 
@@ -63,17 +65,21 @@ async def share_expense(
     payload: ShareCreate,
     user: CurrentUser,
     session: SessionDep,
+    lang: CurrentLanguage,
 ) -> ShareOut:
     transaction = await expense_service.find_owned(session, transaction_id, user.id)
     if transaction is None:
         # Fremd und nicht vorhanden sind von außen dasselbe.
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Buchung nicht gefunden")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=i18n.t("error.transaction_not_found", lang),
+        )
 
     counterpart = await user_service.by_public_id(session, payload.counterpart_public_id)
     if counterpart is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Zu dieser Benutzer-ID gibt es niemanden",
+            detail=i18n.t("error.no_such_user", lang),
         )
 
     try:
@@ -84,9 +90,14 @@ async def share_expense(
             mode=payload.mode,
             amount_cents=payload.amount_cents,
             note=payload.note,
+            line_item_ids=payload.line_item_ids,
         )
     except share_service.ShareError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        # Die Meldung in der Sprache des Aufrufers; str(exc) bleibt für das
+        # Log deutsch, unabhängig davon, wer gerade angemeldet war.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=exc.localized(lang)
+        ) from exc
 
     await session.refresh(share, ["transaction", "owner", "counterpart"])
     return _to_out(share, user.id)
@@ -152,11 +163,15 @@ async def settle_share(
     share_id: uuid.UUID,
     user: CurrentUser,
     session: SessionDep,
+    lang: CurrentLanguage,
     settled: Annotated[bool, Query(description="false nimmt die Markierung zurück")] = True,
 ) -> ShareOut:
     share = await share_service.find_for_user(session, share_id, user.id)
     if share is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Anteil nicht gefunden")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=i18n.t("error.share_not_found", lang),
+        )
 
     await share_service.settle(session, share, user, settled=settled)
     return _to_out(share, user.id)
@@ -168,7 +183,11 @@ async def settle_share(
     summary="Teilung zurücknehmen",
 )
 async def delete_share(
-    share_id: uuid.UUID, user: CurrentUser, session: SessionDep, response: Response
+    share_id: uuid.UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    lang: CurrentLanguage,
+    response: Response,
 ) -> Response:
     """Nur der Besitzer der Buchung darf eine Teilung ganz entfernen.
 
@@ -177,11 +196,14 @@ async def delete_share(
     """
     share = await share_service.find_for_user(session, share_id, user.id)
     if share is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Anteil nicht gefunden")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=i18n.t("error.share_not_found", lang),
+        )
     if share.owner_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Nur wer die Buchung erfasst hat, kann die Teilung zurücknehmen",
+            detail=i18n.t("error.only_owner_may_revoke", lang),
         )
 
     await share_service.delete_share(session, share)

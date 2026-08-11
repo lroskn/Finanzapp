@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import i18n
 from app.llm.base import Classifier, get_classifier
 from app.models.product_alias import ORIGIN_LLM, ProductAlias
 from app.services import aliases as alias_service
@@ -36,7 +37,16 @@ log = logging.getLogger(__name__)
 
 
 class ClassifierUnavailable(RuntimeError):
-    """Kein Klassifizierer konfiguriert (``ANTHROPIC_API_KEY`` fehlt)."""
+    """Kein Klassifizierer konfiguriert (``ANTHROPIC_API_KEY`` fehlt).
+
+    Trägt den Katalogschlüssel statt eines fertigen Satzes; die Sprache kennt
+    erst der Router. Siehe ``booking.SumMismatch`` — dieselbe Aufteilung.
+    """
+
+    KEY = "error.classifier_unavailable"
+
+    def localized(self, lang: str) -> str:
+        return i18n.t(self.KEY, lang)
 
 
 @dataclass(slots=True)
@@ -79,9 +89,7 @@ async def classify_unknown(
     """
     engine = classifier if classifier is not None else get_classifier()
     if engine.name == "noop":
-        raise ClassifierUnavailable(
-            "Kein ANTHROPIC_API_KEY gesetzt — die Klassifizierung ist abgeschaltet."
-        )
+        raise ClassifierUnavailable(ClassifierUnavailable.KEY)
 
     # Reihenfolge stabil halten (dict statt set): das Modell antwortet in
     # Eingabereihenfolge, und ein reproduzierbarer Aufruf ist leichter zu
