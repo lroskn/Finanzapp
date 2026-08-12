@@ -55,7 +55,8 @@ from app.money import round_half_up
 # Auswertung und wird nicht danebengestellt: eine zweite Festlegung derselben
 # Zone wäre der Driftfall, bei dem eine Abo-Buchung am Monatsersten in der
 # einen Ansicht im März und in der anderen im Februar landet.
-from app.services.reporting import REPORT_TZ
+from app.services import timezones
+from app.services.reporting import REPORT_TZ_NAME
 from app.services.shares import amount_for_mode
 
 log = logging.getLogger(__name__)
@@ -114,14 +115,17 @@ class SubscriptionError(ValueError):
         return i18n.t(self.key, lang, **self.params)
 
 
-def today_local(now: datetime | None = None) -> date:
-    """Der heutige Tag im Kalender dieses Haushalts, nicht in UTC.
+def today_local(now: datetime | None = None, tz_name: str = REPORT_TZ_NAME) -> date:
+    """Der heutige Tag im Kalender dieses Kontos, nicht in UTC.
 
-    Um 00:30 Berliner Zeit ist in UTC noch gestern. Ein Abo, das heute fällig
-    wird, dürfte dann bis 02:00 nicht buchen — und wer nachts auf die Seite
-    sieht, fände es nicht.
+    Um 00:30 Ortszeit ist in UTC noch gestern. Ein Abo, das heute fällig wird,
+    dürfte dann bis 02:00 nicht buchen — und wer nachts auf die Seite sieht,
+    fände es nicht.
+
+    ``tz_name`` kommt aus ``users.timezone``. Der Vorgabewert ist die alte
+    Konstante, damit ein Aufruf ohne Zone sich verhält wie vorher.
     """
-    return (now or datetime.now(timezone.utc)).astimezone(REPORT_TZ).date()
+    return (now or datetime.now(timezone.utc)).astimezone(timezones.zone(tz_name)).date()
 
 
 # --------------------------------------------------------------------------
@@ -265,16 +269,23 @@ def _sequence(
         raise ValueError(f"unbekannter Rhythmus: {interval_unit!r}")
 
 
-def booked_at_for(due: date) -> datetime:
+def booked_at_for(due: date, tz_name: str = REPORT_TZ_NAME) -> datetime:
     """Der Fälligkeitstag als ``booked_at``: lokale Mitternacht, in UTC abgelegt.
 
     Die Rundreise ist genau die, die die Monatsbalken ohnehin machen. Der
-    1. März wird als 28. Februar 23:00 UTC gespeichert und von
-    ``booked_at AT TIME ZONE 'Europe/Berlin'`` wieder als 1. März gelesen —
-    er landet also im März. Wer hier stattdessen UTC-Mitternacht nähme, hätte
-    jedes Abo am Monatsersten einen Monat zu früh in der Auswertung.
+    1. März wird in Europe/Berlin als 28. Februar 23:00 UTC gespeichert und von
+    ``booked_at AT TIME ZONE 'Europe/Berlin'`` wieder als 1. März gelesen — er
+    landet also im März. Wer hier stattdessen UTC-Mitternacht nähme, hätte jedes
+    Abo am Monatsersten einen Monat zu früh in der Auswertung.
+
+    Deshalb ist es dieselbe Zone wie in ``reporting`` und keine eigene: eine
+    zweite Festlegung wäre der Driftfall, bei dem eine Abo-Buchung vom
+    Monatsersten in der einen Ansicht im März und in der anderen im Februar
+    landet. Die Zone kommt aus ``users.timezone`` und wird durchgereicht.
     """
-    return datetime(due.year, due.month, due.day, tzinfo=REPORT_TZ).astimezone(timezone.utc)
+    return datetime(
+        due.year, due.month, due.day, tzinfo=timezones.zone(tz_name), fold=0
+    ).astimezone(timezone.utc)
 
 
 # --------------------------------------------------------------------------
@@ -338,7 +349,9 @@ def _schedule_of(obj: object) -> dict:
     }
 
 
-def preview_dates(obj: object, *, until: date | None = None) -> list[date]:
+def preview_dates(
+    obj: object, *, until: date | None = None, tz_name: str = REPORT_TZ_NAME
+) -> list[date]:
     """Was dieses Abo bis heute erzeugen würde — für die Anzeige beim Anlegen.
 
     Der eigentliche Schutz vor „Netflix seit 2019 kippt 80 Buchungen in die
@@ -346,7 +359,7 @@ def preview_dates(obj: object, *, until: date | None = None) -> list[date]:
     entscheidet. Eine stille Deckelung im Lauf selbst wäre schlechter — sie
     hinterließe Lücken oder Zwischenstände.
     """
-    return due_dates(**_schedule_of(obj), until=until or today_local())
+    return due_dates(**_schedule_of(obj), until=until or today_local(tz_name=tz_name))
 
 
 async def _booked_external_ids(session: AsyncSession, sub: Subscription) -> set[str]:
@@ -367,10 +380,10 @@ async def _booked_external_ids(session: AsyncSession, sub: Subscription) -> set[
     return {row for row in rows if row is not None}
 
 
-def _build_transaction(sub: Subscription, due: date) -> Transaction:
+def _build_transaction(sub: Subscription, due: date, tz_name: str) -> Transaction:
     return Transaction(
         user_id=sub.user_id,
-        booked_at=booked_at_for(due),
+        booked_at=booked_at_for(due, tz_name),
         merchant=sub.booking_merchant,
         amount_cents=sub.amount_cents,
         currency=sub.currency,
@@ -420,7 +433,11 @@ def _build_share(sub: Subscription, transaction: Transaction) -> ExpenseShare | 
 
 
 async def catch_up_one(
-    session: AsyncSession, sub: Subscription, *, today: date | None = None
+    session: AsyncSession,
+    sub: Subscription,
+    *,
+    today: date | None = None,
+    tz_name: str = REPORT_TZ_NAME,
 ) -> list[Transaction]:
     """Bucht alles, was bei diesem Abo offen ist. Idempotent.
 
@@ -431,7 +448,7 @@ async def catch_up_one(
     wird. Genau dieselbe Behandlung wie beim Wettlauf um einen
     ``Idempotency-Key`` in ``expenses.create_expense``.
     """
-    today = today or today_local()
+    today = today or today_local(tz_name=tz_name)
     fällig = due_dates(**_schedule_of(sub), until=today)
     if not fällig:
         return []
@@ -455,7 +472,7 @@ async def catch_up_one(
 
     erzeugt: list[Transaction] = []
     for due in offen:
-        transaction = _build_transaction(sub, due)
+        transaction = _build_transaction(sub, due, tz_name)
         try:
             # SAVEPOINT: ein Zusammenstoß betrifft nur diese eine Fälligkeit
             # und reißt nicht die übrigen mit.
@@ -484,7 +501,11 @@ async def catch_up_one(
 
 
 async def catch_up(
-    session: AsyncSession, user_id: uuid.UUID, *, today: date | None = None
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    today: date | None = None,
+    tz_name: str = REPORT_TZ_NAME,
 ) -> list[Transaction]:
     """Alle aktiven Abos eines Benutzers nachholen.
 
@@ -495,7 +516,7 @@ async def catch_up(
     LXC, der drei Tage aus war, bucht beim ersten Seitenaufruf korrekt datiert
     nach.
     """
-    today = today or today_local()
+    today = today or today_local(tz_name=tz_name)
     subs = list(
         await session.scalars(
             select(Subscription).where(
@@ -506,15 +527,17 @@ async def catch_up(
 
     erzeugt: list[Transaction] = []
     for sub in subs:
-        erzeugt.extend(await catch_up_one(session, sub, today=today))
+        erzeugt.extend(await catch_up_one(session, sub, today=today, tz_name=tz_name))
     return erzeugt
 
 
-def next_due_for(sub: Subscription, *, after: date | None = None) -> date | None:
+def next_due_for(
+    sub: Subscription, *, after: date | None = None, tz_name: str = REPORT_TZ_NAME
+) -> date | None:
     """Der nächste Termin dieses Abos. ``None``, wenn es pausiert oder ausgelaufen ist."""
     if not sub.active:
         return None
-    return next_due(**_schedule_of(sub), after=after or today_local())
+    return next_due(**_schedule_of(sub), after=after or today_local(tz_name=tz_name))
 
 
 async def open_counts(
@@ -523,6 +546,7 @@ async def open_counts(
     subs: Sequence[Subscription],
     *,
     today: date | None = None,
+    tz_name: str = REPORT_TZ_NAME,
 ) -> dict[uuid.UUID, int]:
     """Wie viele Fälligkeiten je Abo noch offen sind — in **einer** Abfrage.
 
@@ -532,7 +556,7 @@ async def open_counts(
     if not subs:
         return {}
 
-    today = today or today_local()
+    today = today or today_local(tz_name=tz_name)
     rows = await session.scalars(
         select(Transaction.external_id).where(
             Transaction.user_id == user_id,
@@ -576,9 +600,11 @@ def icon_hue(name: str) -> int:
     return int(digest[:8], 16) % 360
 
 
-def is_running(sub: Subscription, *, on: date | None = None) -> bool:
+def is_running(
+    sub: Subscription, *, on: date | None = None, tz_name: str = REPORT_TZ_NAME
+) -> bool:
     """Ob dieses Abo gerade läuft — nicht pausiert und nicht ausgelaufen."""
-    on = on or today_local()
+    on = on or today_local(tz_name=tz_name)
     return sub.active and (sub.ends_on is None or sub.ends_on >= on)
 
 
@@ -642,19 +668,23 @@ def monthly_totals(
     ]
 
 
-async def catch_up_task(user_id: uuid.UUID) -> None:
+async def catch_up_task(user_id: uuid.UUID, tz_name: str = REPORT_TZ_NAME) -> None:
     """BackgroundTask-Einstieg: öffnet eine eigene Session.
 
     Wie bei der Retention — die Session des Requests ist geschlossen, wenn der
     Task läuft. Fehler landen im Log und nicht beim Benutzer: sein Seitenaufruf
     ist längst beantwortet, und ein Abo, das diesmal nicht durchlief, wird beim
     nächsten Mal nachgeholt.
+
+    ``tz_name`` kommt als Wert mit und wird nicht hier nachgeladen: der
+    Aufrufer hat den Benutzer ohnehin in der Hand, und ein zweiter SELECT nach
+    derselben Zeile wäre eine Abfrage pro Seitenaufruf für ein Textfeld.
     """
     from app.db.session import get_sessionmaker
 
     try:
         async with get_sessionmaker()() as session:
-            await catch_up(session, user_id)
+            await catch_up(session, user_id, tz_name=tz_name)
     except Exception:  # pragma: no cover - Sicherheitsnetz
         log.exception("Nachhol-Lauf für Benutzer %s fehlgeschlagen", user_id)
 

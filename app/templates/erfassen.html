@@ -165,9 +165,12 @@
     const bookedAt = $("booked_at").value;
     if (category) payload.category = category;
     if (note) payload.note = note;
-    // Der Wert des Feldes ist Ortszeit ohne Zone. Ohne Offset läse die API ihn
-    // als UTC — im Sommer zwei Stunden daneben. Deshalb explizit umrechnen.
-    if (bookedAt) payload.booked_at = new Date(bookedAt).toISOString();
+    // Der Wert des Feldes ist Wanduhrzeit ohne Zone. Ohne Umrechnung läse die
+    // API ihn als UTC — im Sommer zwei Stunden daneben. Gelesen wird in der
+    // Zone des **Kontos**, nicht in der des Browsers: der Server zeigt sie so
+    // an, und am Telefon in einem anderen Land wäre das sonst die Differenz
+    // zweier Zonen. Die Umrechnung steht in base.html, damit es nur eine gibt.
+    if (bookedAt) payload.booked_at = window.I18N.fromLocalField(bookedAt);
 
     const btn = $("expense-submit");
     btn.disabled = true;

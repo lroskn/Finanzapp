@@ -60,7 +60,7 @@ MESSAGES: dict[str, str] = {
     "common.sign_group": "Signo",
     "common.receipt_name": "Nombre en el recibo",
     "common.receipt_total": "Total del recibo",
-    "common.footer_utc": "Horas en UTC",
+    "common.footer_tz": "Horas en {tz}",
     "common.footer_cents": "Importes guardados en céntimos",
     # Los tres de abajo son iguales en todos los idiomas a propósito: muestran
     # *datos* — un grupo de productos, una categoría, una línea de recibo — y
@@ -137,9 +137,9 @@ MESSAGES: dict[str, str] = {
     "review.footer": "Un recibo sale de esta lista en cuanto queda registrado",
     # ------------------------------------------------------- Revisar un recibo
     "review_detail.title": "Revisar recibo",
-    "review_detail.uploaded_at": "subido el {datetime} UTC",
+    "review_detail.uploaded_at": "subido el {datetime}",
     "review_detail.already_booked": (
-        "Este recibo ya está registrado: {amount} en {merchant}, {datetime} UTC."
+        "Este recibo ya está registrado: {amount} en {merchant}, {datetime}."
     ),
     "review_detail.to_overview": "Ir a la lista",
     "review_detail.image_alt": "Imagen del recibo",
@@ -147,7 +147,7 @@ MESSAGES: dict[str, str] = {
     "review_detail.total_label": "Total del recibo en euros",
     "review_detail.total_hint": "El TOTAL impreso, sin signo.",
     "review_detail.booked_at": "Hora según el recibo",
-    "review_detail.booked_at_hint": "Hora local, se convierte a UTC.",
+    "review_detail.booked_at_hint": "Hora local de tu cuenta, se guarda en UTC.",
     "review_detail.category_hint_html": (
         "Vale para el recibo <em>entero</em> y aparece después en la lista de "
         "movimientos. Lo que es cada línea del recibo es su grupo de productos — la "
@@ -186,7 +186,8 @@ MESSAGES: dict[str, str] = {
     "new.amount_label": "Importe en euros",
     "new.booked_at": "Momento",
     "new.booked_at_hint": (
-        "Déjalo vacío para ahora mismo. Lo que escribas es hora local y se convierte a UTC."
+        "Déjalo vacío para ahora mismo. Lo que escribas es hora local de tu cuenta y se "
+        "convierte a UTC."
     ),
     "new.submit": "Registrar el movimiento",
     "new.legend_receipt": "Recibo",
@@ -356,6 +357,14 @@ MESSAGES: dict[str, str] = {
         "compartidos por todos los usuarios, no etiquetas."
     ),
     "settings.language_submit": "Aplicar el idioma",
+    "settings.timezone": "Zona horaria",
+    "settings.timezone_hint": (
+        "Vale para lo que se muestra **y** para los límites de mes del informe: un "
+        "gasto del 1 de marzo a las 00:30 hora local pertenece a marzo. Se sigue "
+        "guardando todo en UTC — cambiarla no cambia ningún dato, solo cómo se "
+        "agrupa."
+    ),
+    "settings.timezone_submit": "Aplicar la zona horaria",
     "settings.devices": "Dispositivos con sesión",
     "settings.device": "Dispositivo",
     "settings.last_seen": "Visto por última vez",
@@ -524,6 +533,7 @@ MESSAGES: dict[str, str] = {
     "error.llm_unreachable": "No se llega al modelo de lenguaje: {detail}",
     "error.alias_empty": "El nombre {name} se normaliza a una clave vacía",
     "error.unknown_language": "Idioma desconocido {language}",
+    "error.unknown_timezone": "Zona horaria desconocida {timezone}",
     "error.subscription_not_found": "Suscripción no encontrada",
     "error.subscription_end_before_start": "El fin no puede ser anterior al inicio",
     "error.subscription_interval": "Ritmo desconocido {unit}, se permiten {allowed}",
@@ -621,6 +631,7 @@ MESSAGES: dict[str, str] = {
     "js.password_changed": "Contraseña cambiada.",
     "js.logout_all_confirm": "¿Cerrar sesión en todos los demás dispositivos?",
     "js.language_saved": "Idioma cambiado.",
+    "js.timezone_saved": "Zona horaria cambiada.",
     "js.image_not_loadable": "No se puede cargar la imagen: {message}",
     "js.name_unsure_title": (
         "El reconocimiento leyó este nombre con dudas — compruébalo contra el recibo "

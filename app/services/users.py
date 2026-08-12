@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import i18n
 from app.db.base import utcnow
 from app.models.user import UNUSABLE_PASSWORD, User
+from app.services import timezones
 
 log = logging.getLogger(__name__)
 
@@ -285,6 +286,27 @@ async def set_language(session: AsyncSession, user: User, language: str) -> str:
     await session.refresh(user)
     log.info("Sprache für %s auf %s gestellt", user.handle, language)
     return user.language
+
+
+async def set_timezone(session: AsyncSession, user: User, name: str) -> str:
+    """Stellt die Zeitzone dieses Kontos um.
+
+    Prüft **hart** gegen die Zonendatenbank, aus demselben Grund wie
+    ``set_language``. Geprüft wird gegen ``zoneinfo`` und nicht gegen die
+    kurze Auswahlliste im Formular: die ist eine Bequemlichkeit, keine Grenze.
+
+    Die Umstellung verschiebt **Monatsgrenzen** und damit die Zahlen jeder
+    Auswertung — deshalb steht sie hier im Log. Gespeicherte Zeitstempel rührt
+    sie nicht an; sie sind und bleiben UTC.
+    """
+    if not timezones.is_valid(name):
+        raise ValueError(i18n.t("error.unknown_timezone", user.language, timezone=name))
+
+    user.timezone = name
+    await session.commit()
+    await session.refresh(user)
+    log.info("Zeitzone für %s auf %s gestellt", user.handle, name)
+    return user.timezone
 
 
 async def rotate_token(session: AsyncSession, user: User) -> str:

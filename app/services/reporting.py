@@ -14,10 +14,16 @@ bedeutet dann etwas: die Warengruppe hat unterm Strich Geld *zurückgebracht*
 (Pfand, Coupon).
 
 **Monate sind menschlich, nicht UTC.** ``booked_at`` ist UTC, aber eine Buchung
-vom 1. März 00:30 Berliner Zeit gehört in den März und nicht in den Februar.
-Deshalb ``REPORT_TZ``: die Periodengrenzen werden in Berliner Zeit gebildet und
-erst dann nach UTC gedreht, und die Monatsbalken gruppieren über
-``booked_at AT TIME ZONE 'Europe/Berlin'``.
+vom 1. März 00:30 Ortszeit gehört in den März und nicht in den Februar. Die
+Periodengrenzen werden deshalb **lokal** gebildet und erst dann nach UTC
+gedreht, und die Monatsbalken gruppieren über
+``booked_at AT TIME ZONE '<zone>'``.
+
+Welche Zone das ist, hängt seit August 2026 am Konto (``users.timezone``) und
+reist in ``Period.tz_name`` mit — aus demselben Grund wie ``Period.lang``:
+jedes Aggregat bekommt ohnehin die Periode. ``REPORT_TZ`` ist von der
+Festlegung zum **Vorgabewert** geworden; wer diese Schicht ohne Zone aufruft,
+bekommt weiter Europe/Berlin und damit das Verhalten von vorher.
 
 **Die Saldokurve ist kumuliert, das Fenster ist die Periode.** Sie fängt beim
 Stand *vor* der Periode an und endet am heutigen Tag, nicht am Monatsende —
@@ -51,11 +57,16 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import i18n
-from app.services import ledger
+from app.services import ledger, timezones
 
-# Eine Konstante, kein verstreuter String: die Zeitzone entscheidet, in welchen
-# Monat eine Buchung fällt, und zwei Fassungen davon wären zwei Wahrheiten.
-REPORT_TZ_NAME = "Europe/Berlin"
+# Der **Vorgabewert** für die Auswertungszone, nicht mehr die Festlegung: die
+# gewählte Zone steht in ``users.timezone`` und kommt über ``Period.tz_name``
+# herein. Was bleibt, ist die alte Begründung — die Zeitzone entscheidet, in
+# welchen Monat eine Buchung fällt, und zwei Fassungen davon wären zwei
+# Wahrheiten. Deshalb hat auch ``subscriptions.py`` weiterhin keine eigene:
+# es nimmt die Zone des Benutzers, sonst läge eine Abo-Buchung vom
+# Monatsersten in der einen Ansicht im März und in der anderen im Februar.
+REPORT_TZ_NAME = timezones.DEFAULT_TIMEZONE
 REPORT_TZ = ZoneInfo(REPORT_TZ_NAME)
 
 KIND_MONTH = "month"
@@ -139,6 +150,19 @@ class Period:
     # hängt an der Periode, weil jedes Aggregat sie ohnehin bekommt — siehe
     # LABEL_KEYS oben.
     lang: str = i18n.DEFAULT_LANGUAGE
+    # Die Zeitzone, in der die Grenzen dieser Periode abgesteckt sind, und in
+    # der die Monatsbalken gruppieren. Sie reist aus demselben Grund hier mit
+    # wie ``lang``: jedes Aggregat bekommt ohnehin die Periode, und ein zweiter
+    # Weg für dieselbe Information wäre genau die Stelle, an der ein Balken
+    # eine andere Monatsgrenze benutzt als die Zahl daneben.
+    #
+    # Bis August 2026 war das die Konstante REPORT_TZ. Sie ist jetzt der
+    # Vorgabewert; die gewählte Zone steht in ``users.timezone``.
+    tz_name: str = REPORT_TZ_NAME
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.tz_name)
 
 
 @dataclass(frozen=True)
@@ -319,14 +343,24 @@ class Report:
 # --------------------------------------------------------------------------- #
 
 
-def _month_start(year: int, month: int) -> datetime:
-    """Monatsanfang in Berliner Zeit, als UTC-Zeitpunkt.
+def _month_start(year: int, month: int, tz: ZoneInfo) -> datetime:
+    """Monatsanfang in der Zone des Benutzers, als UTC-Zeitpunkt.
 
-    Die Sommerzeitumstellung fällt in Europe/Berlin immer auf den letzten
+    In Europe/Berlin fällt die Sommerzeitumstellung immer auf den letzten
     Sonntag im März bzw. Oktober und damit nie auf einen Monatsersten — der
-    naive Aufbau mit ``tzinfo=`` ist hier deshalb eindeutig.
+    naive Aufbau mit ``tzinfo=`` war dort eindeutig. Für eine beliebige Zone
+    gilt das nicht mehr: Lord Howe Island und einige historische Zonen haben
+    ihre Umstellung schon auf einem Monatsersten gehabt.
+
+    ``fold=0`` ist deshalb ausdrücklich gesetzt und nicht dem Zufall
+    überlassen: bei einer doppelt vorhandenen Stunde gilt die **erste**, der
+    Monat fängt also so früh an wie möglich. Eine übersprungene Stunde
+    (Vorwärtssprung um Mitternacht) rechnet ``astimezone`` ohnehin auf einen
+    eindeutigen Zeitpunkt ab. Wichtig ist nur, dass Anfang und Ende einer
+    Periode dieselbe Regel benutzen — sonst fehlt oder doppelt sich eine
+    Stunde zwischen zwei Monaten, und die Summen gehen nicht mehr auf.
     """
-    return datetime(year, month, 1, tzinfo=REPORT_TZ).astimezone(timezone.utc)
+    return datetime(year, month, 1, tzinfo=tz, fold=0).astimezone(timezone.utc)
 
 
 def _add_month(year: int, month: int, delta: int) -> tuple[int, int]:
@@ -348,6 +382,7 @@ def resolve_period(
     *,
     now: datetime | None = None,
     lang: str = i18n.DEFAULT_LANGUAGE,
+    tz_name: str = REPORT_TZ_NAME,
 ) -> Period:
     """Baut die Periode aus den Query-Parametern der Seite.
 
@@ -355,7 +390,9 @@ def resolve_period(
     Anzeige; ein 422 für ein vertipptes ``?monat=`` hilft niemandem.
     """
     lang = i18n.normalize(lang)
-    now_local = (now or datetime.now(timezone.utc)).astimezone(REPORT_TZ)
+    tz_name = timezones.normalize(tz_name)
+    tz = ZoneInfo(tz_name)
+    now_local = (now or datetime.now(timezone.utc)).astimezone(tz)
     kind = KIND_YEAR if kind == KIND_YEAR else KIND_MONTH
 
     year, month = now_local.year, now_local.month
@@ -376,7 +413,8 @@ def resolve_period(
                 month = 1
 
     if kind == KIND_MONTH:
-        start, end = _month_start(year, month), _month_start(*_add_month(year, month, 1))
+        start = _month_start(year, month, tz)
+        end = _month_start(*_add_month(year, month, 1), tz)
         prev_year, prev_month = _add_month(year, month, -1)
         next_year, next_month = _add_month(year, month, 1)
         this_key = f"{year:04d}-{month:02d}"
@@ -388,7 +426,7 @@ def resolve_period(
             "report.month_label", lang, month=i18n.month_name(month, lang), year=year
         )
     else:
-        start, end = _month_start(year, 1), _month_start(year + 1, 1)
+        start, end = _month_start(year, 1, tz), _month_start(year + 1, 1, tz)
         this_key = f"{year:04d}"
         prev_key = f"{year - 1:04d}"
         next_key = f"{year + 1:04d}"
@@ -401,14 +439,17 @@ def resolve_period(
         start=start,
         end=end,
         prev_key=prev_key,
-        next_key=None if end.astimezone(REPORT_TZ) > now_local else next_key,
-        elapsed_days=_elapsed_days(start.astimezone(REPORT_TZ), end.astimezone(REPORT_TZ), now_local),
+        next_key=None if end.astimezone(tz) > now_local else next_key,
+        elapsed_days=_elapsed_days(start.astimezone(tz), end.astimezone(tz), now_local),
         lang=lang,
+        tz_name=tz_name,
     )
 
 
 def _previous_period(period: Period) -> Period:
-    return resolve_period(period.kind, period.prev_key, now=period.start, lang=period.lang)
+    return resolve_period(
+        period.kind, period.prev_key, now=period.start, lang=period.lang, tz_name=period.tz_name
+    )
 
 
 def _elapsed_steps(period: Period) -> int:
@@ -427,7 +468,7 @@ def _elapsed_steps(period: Period) -> int:
         return 0
     if period.kind == KIND_MONTH:
         return period.elapsed_days
-    start = period.start.astimezone(REPORT_TZ).date()
+    start = period.start.astimezone(period.tz).date()
     return (start + timedelta(days=period.elapsed_days - 1)).month
 
 
@@ -598,15 +639,15 @@ async def _month_bars(
     Gruppiert über die *lokale* Monatsgrenze, nicht über UTC — sonst rutschen
     die Buchungen der ersten Nachtstunden in den Vormonat.
     """
-    end_local = period.end.astimezone(REPORT_TZ)
+    end_local = period.end.astimezone(period.tz)
     last_year, last_month = _add_month(end_local.year, end_local.month, -1)
 
     first_year, first_month = _add_month(last_year, last_month, -(MONTH_COUNT - 1))
-    window_start = _month_start(first_year, first_month)
-    window_end = _month_start(*_add_month(last_year, last_month, 1))
+    window_start = _month_start(first_year, first_month, period.tz)
+    window_end = _month_start(*_add_month(last_year, last_month, 1), period.tz)
 
     led = ledger.transactions(user_id)
-    local_ts = func.timezone(REPORT_TZ_NAME, led.c.booked_at)
+    local_ts = func.timezone(period.tz_name, led.c.booked_at)
     bucket = func.date_trunc("month", local_ts).label("bucket")
 
     rows = (
@@ -671,7 +712,7 @@ async def _saldo_curve(
     )
 
     by_month = period.kind == KIND_YEAR
-    local_ts = func.timezone(REPORT_TZ_NAME, led.c.booked_at)
+    local_ts = func.timezone(period.tz_name, led.c.booked_at)
     bucket = func.date_trunc("month" if by_month else "day", local_ts).label("bucket")
     rows = (
         await session.execute(
@@ -686,7 +727,7 @@ async def _saldo_curve(
     found = {(r[0].year, r[0].month, r[0].day): int(r[1] or 0) for r in rows}
 
     lang = period.lang
-    start_local = period.start.astimezone(REPORT_TZ)
+    start_local = period.start.astimezone(period.tz)
     raw: list[tuple[str, str, int, int]] = [
         (i18n.t("report.before_short", lang), i18n.t("report.before_long", lang), opening, 0)
     ]
@@ -986,6 +1027,7 @@ async def build_report(
     key: str | None = None,
     now: datetime | None = None,
     lang: str = i18n.DEFAULT_LANGUAGE,
+    tz_name: str = REPORT_TZ_NAME,
 ) -> Report:
     """Alles, was die Startseite ``/`` anzeigt — elf Aggregate, keine Schleife über Buchungen.
 
@@ -997,7 +1039,7 @@ async def build_report(
     Schicht selbst erfindet („Sonstiges", „ohne Warengruppe"). Kategorien und
     Warengruppen kommen aus der Datenbank und bleiben unangetastet.
     """
-    period = resolve_period(kind, key, now=now, lang=lang)
+    period = resolve_period(kind, key, now=now, lang=lang, tz_name=tz_name)
     currency, others = await _primary_currency(session, user_id)
 
     income, expense, count = await _totals(session, user_id, period, currency)

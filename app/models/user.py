@@ -26,6 +26,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin, utcnow
 from app.db.uuid7 import uuid7
 from app.i18n import DEFAULT_LANGUAGE
+from app.services.timezones import DEFAULT_TIMEZONE
 
 if TYPE_CHECKING:
     pass
@@ -70,6 +71,18 @@ class User(TimestampMixin, Base):
     # Seite abzuräumen. Der server_default trägt Konten, die die CLI anlegt.
     language: Mapped[str] = mapped_column(
         Text, nullable=False, default=DEFAULT_LANGUAGE, server_default=DEFAULT_LANGUAGE
+    )
+
+    # Die Zeitzone dieses Kontos. Sie ändert **nichts** an der Speicherung —
+    # in der DB steht weiter ausschließlich UTC —, sondern nur daran, wie ein
+    # Zeitstempel gelesen wird: in der Anzeige und in den Periodengrenzen der
+    # Auswertung. Beides zusammen, nie nur eines; Begründung in
+    # app/services/timezones.py.
+    #
+    # Text statt Enum, wie überall hier, und mit demselben Rückfall: ein
+    # unbekannter Wert fällt beim Lesen still auf Europe/Berlin zurück.
+    timezone: Mapped[str] = mapped_column(
+        Text, nullable=False, default=DEFAULT_TIMEZONE, server_default=DEFAULT_TIMEZONE
     )
 
     api_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)

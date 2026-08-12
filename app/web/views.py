@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from fastapi import (
     APIRouter,
@@ -45,6 +48,7 @@ from app.services import reporting as reporting_service
 from app.services import sessions as session_service
 from app.services import shares as share_service
 from app.services import subscriptions as subscription_service
+from app.services import timezones as timezone_service
 
 log = logging.getLogger(__name__)
 
@@ -96,13 +100,38 @@ def _zahlart(ctx: dict[str, object], value: object, empty: str = "—") -> str:
 
 
 @pass_context
+def _tz(ctx: dict[str, object]) -> ZoneInfo:
+    """Die Zone des angemeldeten Benutzers, aus dem Template-Kontext.
+
+    Denselben Weg wie ``_lang`` und aus demselben Grund: ein Zeitstempel, der
+    irgendwo ohne Zone formatiert wird, stünde still in UTC da und fiele erst
+    jemandem auf, der nachrechnet. So kann es das nicht geben — ``_context()``
+    setzt ``tz`` auf jeder Seite.
+    """
+    return timezone_service.zone(str(ctx.get("tz", timezone_service.DEFAULT_TIMEZONE)))
+
+
+def _local(value: object, tz: ZoneInfo) -> object:
+    """Einen aware Zeitstempel in die Zone drehen. Ein ``date`` bleibt, was es ist.
+
+    Die Filter bekommen beides: ``booked_at`` ist ein ``datetime``,
+    ``starts_on`` eines Abos ein ``date``. Ein Datum ohne Uhrzeit hat keine
+    Zone und darf auch keine bekommen — sonst wanderte ein Fälligkeitstag je
+    nach Kontoeinstellung um einen Tag.
+    """
+    if isinstance(value, datetime):
+        return value.astimezone(tz)
+    return value
+
+
+@pass_context
 def _date(ctx: dict[str, object], value: object) -> str:
-    return i18n.format_date(value, _lang(ctx))  # type: ignore[arg-type]
+    return i18n.format_date(_local(value, _tz(ctx)), _lang(ctx))  # type: ignore[arg-type]
 
 
 @pass_context
 def _datetime(ctx: dict[str, object], value: object) -> str:
-    return i18n.format_datetime(value, _lang(ctx))  # type: ignore[arg-type]
+    return i18n.format_datetime(_local(value, _tz(ctx)), _lang(ctx))  # type: ignore[arg-type]
 
 
 templates.env.filters["cents"] = _cents
@@ -172,7 +201,7 @@ async def require_session(
             target = f"{target}?{request.url.query}"
         raise LoginRedirect(target)
 
-    background_tasks.add_task(subscription_service.catch_up_task, user.id)
+    background_tasks.add_task(subscription_service.catch_up_task, user.id, user.timezone)
     return user
 
 
@@ -193,6 +222,10 @@ def _context(request: Request, user: User, page: str, **extra: object) -> dict[s
         "user": user,
         "page": page,
         "lang": i18n.normalize(user.language),
+        # Wie ``lang``: hier und nicht in den Handlern, damit es keinen
+        # Renderweg ohne Zone gibt. Die Datums- und Zeitfilter holen sie von
+        # hier, eine Seite ohne sie stünde still in UTC da.
+        "tz": timezone_service.normalize(user.timezone),
         "html_lang": i18n.html_lang(user.language),
         # Der JS-Teil des Katalogs, den base.html als JSON ins Markup legt.
         "js_messages": i18n.catalog_for(user.language, "js."),
@@ -289,7 +322,7 @@ async def auswertung(
     """
     kind = PERIOD_KINDS.get(zeitraum.lower(), reporting_service.KIND_MONTH)
     report = await reporting_service.build_report(
-        session, user.id, kind=kind, key=p, lang=user.language
+        session, user.id, kind=kind, key=p, lang=user.language, tz_name=user.timezone
     )
 
     return templates.TemplateResponse(
@@ -304,7 +337,10 @@ async def auswertung(
             # Zeitraum behalten.
             zeitraum="jahr" if report.period.kind == reporting_service.KIND_YEAR else "monat",
             ring_circumference=round(reporting_service.RING_CIRCUMFERENCE, 2),
-            report_tz=reporting_service.REPORT_TZ_NAME,
+            # Steht unter den Tabellen: „Monatsgrenzen in <Zone>". Kommt aus
+            # der Periode und nicht aus der Konstante — sonst behauptete die
+            # Fußnote Europe/Berlin, während die Balken anders gruppiert sind.
+            report_tz=report.period.tz_name,
         ),
     )
 
@@ -411,6 +447,11 @@ async def _einstellungen_context(
         # Vergleichen.
         has_password=user.password_hash != UNUSABLE_PASSWORD,
         languages=[(code, i18n.LANGUAGE_LABELS[code]) for code in i18n.LANGUAGES],
+        # Die Handauswahl fürs Formular, nicht die ganze Zonendatenbank: gut
+        # vierhundert Einträge sind eine Liste, in der niemand etwas findet.
+        # Wer eine exotische Zone braucht, setzt sie über die API — das
+        # Teilstück hängt einen so gesetzten Wert vorn an.
+        timezones=timezone_service.COMMON_TIMEZONES,
         **extra,
     )
 
@@ -503,10 +544,16 @@ async def abos(request: Request, session: SessionDep, user: CurrentWebUser) -> H
             user,
             "abos",
             subs=subs,
-            open_counts=await subscription_service.open_counts(session, user.id, subs),
-            next_dues={s.id: subscription_service.next_due_for(s) for s in subs},
+            open_counts=await subscription_service.open_counts(
+                session, user.id, subs, tz_name=user.timezone
+            ),
+            next_dues={
+                s.id: subscription_service.next_due_for(s, tz_name=user.timezone) for s in subs
+            },
             monthly=subscription_service.monthly_cents,
-            running=subscription_service.is_running,
+            # Gebunden statt roh durchgereicht: das Template ruft `running(sub)`
+            # ohne Zone auf und bekäme sonst die Vorgabe statt der des Kontos.
+            running=partial(subscription_service.is_running, tz_name=user.timezone),
             icon_letter=subscription_service.icon_letter,
             icon_hue=subscription_service.icon_hue,
             totals=subscription_service.monthly_totals(subs),

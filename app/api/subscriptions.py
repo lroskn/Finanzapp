@@ -108,9 +108,13 @@ async def list_subscriptions(
     include_inactive: Annotated[bool, Query()] = True,
 ) -> list[SubscriptionOut]:
     subs = await service.list_for_user(session, user.id, include_inactive=include_inactive)
-    offen = await service.open_counts(session, user.id, subs)
+    offen = await service.open_counts(session, user.id, subs, tz_name=user.timezone)
     return [
-        _to_out(sub, next_due=service.next_due_for(sub), open_count=offen.get(sub.id, 0))
+        _to_out(
+            sub,
+            next_due=service.next_due_for(sub, tz_name=user.timezone),
+            open_count=offen.get(sub.id, 0),
+        )
         for sub in subs
     ]
 
@@ -129,7 +133,7 @@ async def create_subscription(
 ) -> SubscriptionOut:
     fields = await _fields_from(payload, session, user, lang)
     sub = await service.create(session, user.id, **fields)
-    return _to_out(sub, next_due=service.next_due_for(sub))
+    return _to_out(sub, next_due=service.next_due_for(sub, tz_name=user.timezone))
 
 
 @router.post(
@@ -137,14 +141,16 @@ async def create_subscription(
     response_model=SubscriptionPreview,
     summary="Was dieses Abo bis heute erzeugen würde",
 )
-async def preview_subscription(payload: SubscriptionCreate) -> SubscriptionPreview:
+async def preview_subscription(
+    payload: SubscriptionCreate, user: CurrentUser
+) -> SubscriptionPreview:
     """Antwortet, ohne etwas zu speichern.
 
     Steht bewusst **vor** dem Anlegen zur Verfügung: ein Startdatum in der
     fernen Vergangenheit erzeugt beim ersten Nachhol-Lauf entsprechend viele
     Buchungen, und das soll niemanden überraschen.
     """
-    tage = service.preview_dates(payload)
+    tage = service.preview_dates(payload, tz_name=user.timezone)
     return SubscriptionPreview(
         count=len(tage),
         first=tage[0] if tage else None,
@@ -163,8 +169,12 @@ async def get_subscription(
     lang: CurrentLanguage,
 ) -> SubscriptionOut:
     sub = await _owned_or_404(session, subscription_id, user, lang)
-    offen = await service.open_counts(session, user.id, [sub])
-    return _to_out(sub, next_due=service.next_due_for(sub), open_count=offen.get(sub.id, 0))
+    offen = await service.open_counts(session, user.id, [sub], tz_name=user.timezone)
+    return _to_out(
+        sub,
+        next_due=service.next_due_for(sub, tz_name=user.timezone),
+        open_count=offen.get(sub.id, 0),
+    )
 
 
 @router.put(
@@ -185,7 +195,7 @@ async def update_subscription(
     sub = await _owned_or_404(session, subscription_id, user, lang)
     fields = await _fields_from(payload, session, user, lang)
     sub = await service.update(session, sub, **fields)
-    return _to_out(sub, next_due=service.next_due_for(sub))
+    return _to_out(sub, next_due=service.next_due_for(sub, tz_name=user.timezone))
 
 
 @router.delete(
@@ -318,7 +328,7 @@ async def fetch_icon(
     icon_service.store(settings, sub, icon, source=icon_service.normalize_domain(payload.domain))
     await session.commit()
     await session.refresh(sub)
-    return _to_out(sub, next_due=service.next_due_for(sub))
+    return _to_out(sub, next_due=service.next_due_for(sub, tz_name=user.timezone))
 
 
 @router.post(
@@ -356,7 +366,7 @@ async def upload_icon(
     icon_service.store(settings, sub, icon, source=icon_service.SOURCE_UPLOAD)
     await session.commit()
     await session.refresh(sub)
-    return _to_out(sub, next_due=service.next_due_for(sub))
+    return _to_out(sub, next_due=service.next_due_for(sub, tz_name=user.timezone))
 
 
 @router.get(
@@ -407,7 +417,7 @@ async def delete_icon(
     icon_service.clear(settings, sub)
     await session.commit()
     await session.refresh(sub)
-    return _to_out(sub, next_due=service.next_due_for(sub))
+    return _to_out(sub, next_due=service.next_due_for(sub, tz_name=user.timezone))
 
 
 # --------------------------------------------------------------------------
@@ -427,5 +437,5 @@ async def catch_up_now(session: SessionDep, user: CurrentUser) -> list[uuid.UUID
     derselbe Code nach jedem Seitenaufruf im Hintergrund — dieser Endpunkt ist
     für alles ohne Browser.
     """
-    erzeugt = await service.catch_up(session, user.id)
+    erzeugt = await service.catch_up(session, user.id, tz_name=user.timezone)
     return [t.id for t in erzeugt]

@@ -26,7 +26,7 @@
         <tbody>
           {% for a in attachments %}
             <tr>
-              {# created_at ist UTC; Anzeige ist Sache des Templates. #}
+              {# created_at ist UTC gespeichert; der Filter dreht in die Zone des Kontos. #}
               <td class="date">
                 <a href="/pruefen/{{ a.id }}">{{ a.created_at | zeitpunkt }}</a>
               </td>
@@ -51,6 +51,6 @@
   {% endif %}
 
   <footer>
-    {{ t('common.footer_utc') }} · {{ t('review.footer') }}
+    {{ t('common.footer_tz', tz=tz) }} · {{ t('review.footer') }}
   </footer>
 {% endblock %}

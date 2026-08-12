@@ -62,7 +62,7 @@ MESSAGES: dict[str, str] = {
     "common.sign_group": "Sign",
     "common.receipt_name": "Name on the receipt",
     "common.receipt_total": "Receipt total",
-    "common.footer_utc": "Times in UTC",
+    "common.footer_tz": "Times in {tz}",
     "common.footer_cents": "Amounts stored in cents",
     # The lower three stay identical in every language on purpose: they show
     # *data* — a product group, a category, a receipt line — and that data
@@ -135,9 +135,9 @@ MESSAGES: dict[str, str] = {
     "review.footer": "A receipt leaves this list as soon as it has been booked",
     # -------------------------------------------------------- Review one receipt
     "review_detail.title": "Review receipt",
-    "review_detail.uploaded_at": "uploaded {datetime} UTC",
+    "review_detail.uploaded_at": "uploaded {datetime}",
     "review_detail.already_booked": (
-        "This receipt has already been booked: {amount} at {merchant}, {datetime} UTC."
+        "This receipt has already been booked: {amount} at {merchant}, {datetime}."
     ),
     "review_detail.to_overview": "To the list",
     "review_detail.image_alt": "Receipt image",
@@ -145,7 +145,7 @@ MESSAGES: dict[str, str] = {
     "review_detail.total_label": "Receipt total in euros",
     "review_detail.total_hint": "The printed TOTAL, without a sign.",
     "review_detail.booked_at": "Time printed on the receipt",
-    "review_detail.booked_at_hint": "Local time, converted to UTC.",
+    "review_detail.booked_at_hint": "Local time of your account, stored as UTC.",
     "review_detail.category_hint_html": (
         "Applies to the <em>whole</em> receipt and shows up in the transaction list "
         "later. What a single receipt line is, is its product group — the column "
@@ -183,7 +183,9 @@ MESSAGES: dict[str, str] = {
     "new.legend_transaction": "Transaction",
     "new.amount_label": "Amount in euros",
     "new.booked_at": "Time",
-    "new.booked_at_hint": "Leave empty for now. Input is local time and is converted to UTC.",
+    "new.booked_at_hint": (
+        "Leave empty for now. Input is local time of your account and is converted to UTC."
+    ),
     "new.submit": "Add transaction",
     "new.legend_receipt": "Receipt",
     "new.files": "Image or images",
@@ -350,6 +352,13 @@ MESSAGES: dict[str, str] = {
         "by all users, not labels."
     ),
     "settings.language_submit": "Apply language",
+    "settings.timezone": "Time zone",
+    "settings.timezone_hint": (
+        "Applies to the display **and** to the month boundaries of the report: a "
+        "transaction from 1 March, 00:30 local time belongs to March. Storage stays "
+        "UTC throughout — changing this changes no data, only how it is grouped."
+    ),
+    "settings.timezone_submit": "Apply time zone",
     "settings.devices": "Signed-in devices",
     "settings.device": "Device",
     "settings.last_seen": "Last seen",
@@ -514,6 +523,7 @@ MESSAGES: dict[str, str] = {
     "error.llm_unreachable": "Language model unreachable: {detail}",
     "error.alias_empty": "The name {name} normalises to an empty key",
     "error.unknown_language": "Unknown language {language}",
+    "error.unknown_timezone": "Unknown time zone {timezone}",
     "error.subscription_not_found": "Subscription not found",
     "error.subscription_end_before_start": "The end date cannot precede the start date",
     "error.subscription_interval": "Unknown interval {unit}, allowed are {allowed}",
@@ -611,6 +621,7 @@ MESSAGES: dict[str, str] = {
     "js.password_changed": "Password changed.",
     "js.logout_all_confirm": "Sign out on all other devices?",
     "js.language_saved": "Language changed.",
+    "js.timezone_saved": "Time zone changed.",
     "js.image_not_loadable": "Image not loadable: {message}",
     "js.name_unsure_title": (
         "Recognition was unsure about this name — please check it against the "

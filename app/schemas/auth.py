@@ -44,6 +44,22 @@ class LanguageOut(BaseModel):
     language: str
 
 
+class TimezoneChange(BaseModel):
+    """Die Zeitzone des eigenen Kontos.
+
+    Anders als bei der Sprache **kein** ``Literal``: die IANA-Zonendatenbank
+    hat gut vierhundert Einträge und ändert sich mehrmals im Jahr. Geprüft
+    wird deshalb im Service gegen ``zoneinfo``; die kurze Liste im Formular
+    (``timezones.COMMON_TIMEZONES``) ist eine Bequemlichkeit und keine Grenze.
+    """
+
+    timezone: str = Field(min_length=1, max_length=64)
+
+
+class TimezoneOut(BaseModel):
+    timezone: str
+
+
 class SessionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -71,6 +87,7 @@ class MeOut(BaseModel):
     api_token_created_at: datetime
     has_password: bool
     language: str
+    timezone: str
 
 
 class TokenOut(BaseModel):

@@ -521,6 +521,16 @@
       group: {{ number_format.group | tojson }},
       decimal: {{ number_format.decimal | tojson }},
       money: {{ number_format.money | tojson }},
+      /* Die Zeitzone des Kontos, nicht die des Browsers. Sie steht hier aus
+         demselben Grund wie das Zahlenformat: der Server zeigt Zeiten in
+         dieser Zone an, und ein Eingabefeld, das sie in einer anderen liest,
+         schöbe jede Korrektur um den Offset. Am Telefon in einem anderen Land
+         wäre das sonst die Differenz zweier Zonen.
+
+         `null` auf der Anmeldeseite: dort gibt es noch kein Konto und damit
+         keine eingestellte Zone. `Intl` nimmt dann die des Browsers — dieselbe
+         Ausnahme wie bei der Sprache, die dort über Accept-Language läuft. */
+      tz: {{ tz | default(none, true) | tojson }},
     };
 
     /* Dieselben zwei Regeln wie in app/i18n/__init__.py: bei `count` wird über
@@ -539,7 +549,53 @@
         name in p ? String(p[name]) : whole);
     }
 
-    return { t, format: FORMAT };
+    /* ---------- Zeitzone -------------------------------------------------
+
+       Drei Felder in dieser App sind `datetime-local`: das Datum auf /neu, das
+       auf der Prüfseite und das im Bearbeiten-Dialog. Alle drei zeigen und
+       lesen **Wanduhrzeit in der Zone des Kontos**; gespeichert wird wie immer
+       UTC. Die Umrechnung steht deshalb einmal hier und nicht dreimal dort —
+       vorher hatte jede Seite ihre eigene Fassung, zwei über den Browser-
+       Offset und eine über UTC.
+
+       Der Offset kommt aus `Intl`, nicht aus einer Tabelle: er hängt vom
+       Zeitpunkt ab (Sommerzeit), und ein im Sommer abgelesener Wert wäre im
+       Winter eine Stunde daneben. */
+    // undefined statt null: `Intl` versteht nur das als „nimm die des Browsers".
+    const TZ = FORMAT.tz || undefined;
+
+    function offsetMinutes(date) {
+      /* "GMT+01:00", "GMT-05:30", oder schlicht "GMT" bei Offset null. */
+      const name = new Intl.DateTimeFormat("en-US", { timeZone: TZ, timeZoneName: "longOffset" })
+        .formatToParts(date).find((part) => part.type === "timeZoneName").value;
+      const m = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
+      if (!m) return 0;
+      return (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]));
+    }
+
+    /* Zeitpunkt → "YYYY-MM-DDTHH:MM" für ein datetime-local-Feld. */
+    function toLocalField(iso) {
+      const at = new Date(iso);
+      return new Date(at.getTime() + offsetMinutes(at) * 60000).toISOString().slice(0, 16);
+    }
+
+    /* Wanduhrzeit aus dem Feld → Zeitpunkt (ISO, UTC).
+
+       Zwei Durchläufe, weil der gesuchte Zeitpunkt den Offset bestimmt, mit
+       dem man ihn ausrechnet: der erste Versuch liest die Wanduhrzeit als UTC
+       und liefert einen Offset, der auf der richtigen Seite einer
+       Sommerzeitgrenze liegt, der zweite korrigiert damit. Nur in der
+       übersprungenen Stunde einer Umstellung gibt es gar keinen passenden
+       Zeitpunkt — dort landet das Ergebnis in der Stunde danach, und das ist
+       die übliche Auflösung. */
+    function fromLocalField(wall) {
+      const asUtc = Date.parse(`${wall}:00Z`);
+      let at = asUtc;
+      for (let i = 0; i < 2; i++) at = asUtc - offsetMinutes(new Date(at)) * 60000;
+      return new Date(at).toISOString();
+    }
+
+    return { t, format: FORMAT, tz: TZ, toLocalField, fromLocalField };
   })();
   </script>
 
@@ -780,6 +836,19 @@
           const res = await api("/api/me/language", {
             method: "POST",
             json: { language: el("language").value },
+          });
+          if (!res.ok) return show(msg(), await describeError(res), false);
+          location.reload();
+        },
+
+        /* Neu laden wie bei der Sprache, und hier erst recht: die Zone steckt
+           in jedem gerenderten Zeitstempel der Seite und in den Zahlen der
+           Auswertung. Sie im DOM nachzuziehen hieße, die Umrechnung ein
+           zweites Mal in JS zu haben. */
+        async "save-timezone"() {
+          const res = await api("/api/me/timezone", {
+            method: "POST",
+            json: { timezone: el("timezone").value },
           });
           if (!res.ok) return show(msg(), await describeError(res), false);
           location.reload();

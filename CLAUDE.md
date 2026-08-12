@@ -107,6 +107,9 @@ langfristig auswertbar bleiben.
   Stunden daneben — der teuerste Fehler in diesem Datenmodell.
 - `datetime.now(timezone.utc)`, nie `datetime.utcnow()` (das ist naiv).
 - Anzeige/Formatierung ist Sache des Templates, nicht der Datenschicht.
+- **Gelesen wird in der Zone des Kontos** (`users.timezone`, Migration 0011).
+  Das ändert nichts an der Speicherung und alles an der Einordnung — Details
+  unter „Zeitzone".
 
 ### `source` / `external_id`
 
@@ -792,9 +795,17 @@ in den Einstellungen, die ihn anzeigen: die holen ihn per `fetch` von
 ### Die Einstellungen sind ein Fenster
 
 Der Klick auf den eigenen Namen in der Navigation öffnet ein `<dialog>` **über
-der aktuellen Seite**, statt sie zu verlassen. Wer die Sprache umstellt oder
-seine Benutzer-ID vorliest, verliert damit nicht seinen Platz in der
-Buchungsliste.
+der aktuellen Seite**, statt sie zu verlassen. Wer die Sprache umstellt, die
+Zeitzone wechselt oder seine Benutzer-ID vorliest, verliert damit nicht seinen
+Platz in der Buchungsliste.
+
+Vier Dinge lassen sich dort einstellen: **Sprache**, **Zeitzone**, Passwort und
+API-Token. Die ersten beiden hängen am Konto und nicht am Browser — dieselbe
+Person soll auf jedem Gerät dasselbe sehen. Gespeichert wird über die API wie
+alles hier; nach dem Erfolg lädt die Seite neu, statt die Beschriftungen im DOM
+zu tauschen. Bei der Zeitzone erst recht: sie steckt in jedem gerenderten
+Zeitstempel *und* in den Zahlen der Auswertung, und sie in JS nachzuziehen
+hieße, die Umrechnung ein zweites Mal zu haben.
 
 `/einstellungen` bleibt trotzdem als Seite bestehen — als Lesezeichenziel, als
 Ziel des Links und als Fassung ohne JavaScript. Beide Wege rendern **dasselbe
@@ -1020,10 +1031,12 @@ Zwei Kleinigkeiten, die daran hängen:
 - **Der Knopf steht an jeder eigenen Zeile, auch an einer gesperrten.** Der
   Dialog sagt dann, *warum* ein Feld feststeht. Ein fehlender Knopf sagt gar
   nichts, und die häufigste Frage wäre „warum kann ich das hier nicht ändern".
-- **Das Datumsfeld zeigt UTC**, nicht Ortszeit. Die Zeile dahinter zeigt UTC,
-  die Fußzeile sagt es. `/neu` hält das anders, und das ist kein Widerspruch:
-  dort tippt ein Mensch ein, *wann* etwas war, hier korrigiert er einen
-  gespeicherten Wert, den er gerade gesehen hat.
+- **Das Datumsfeld zeigt Ortszeit** und schreibt die Zone daneben. Bis August
+  2026 stand dort UTC, und das war damals richtig — die Liste zeigte auch UTC.
+  Seit die Zone am Konto hängt (siehe „Zeitzone"), wäre es der einzige Ort in
+  der App mit einer anderen Zeit als überall sonst. Die Zone steht trotzdem
+  dabei, weil dieses Feld einen *gespeicherten* Wert korrigiert; `/neu` braucht
+  das nicht, dort tippt jemand ein, wann etwas war.
 
 Nicht gebaut und bewusst offen: **eine Historie und ein Papierkorb.** Beides
 wäre ein dritter Zustand zwischen „Buchung" und „weg" — dasselbe Muster, das
@@ -1521,11 +1534,14 @@ etwas: die Warengruppe hat unterm Strich Geld zurückgebracht (Pfand, Coupon).
 
 ### Monatsgrenzen sind menschlich
 
-`REPORT_TZ = Europe/Berlin`. Eine Buchung vom 1. März 00:30 Berliner Zeit steht
-als 28. Februar 23:30 in der DB und gehört trotzdem in den März. Die
-Periodengrenzen werden lokal gebildet und erst dann nach UTC gedreht; die
-Monatsbalken gruppieren über `booked_at AT TIME ZONE 'Europe/Berlin'`. Die
-Sommerzeit fällt nie auf einen Monatsersten, deshalb ist der Aufbau eindeutig.
+Eine Buchung vom 1. März 00:30 Ortszeit steht als 28. Februar 23:30 in der DB
+und gehört trotzdem in den März. Die Periodengrenzen werden lokal gebildet und
+erst dann nach UTC gedreht; die Monatsbalken gruppieren über
+`booked_at AT TIME ZONE '<zone>'`.
+
+Welche Zone das ist, hängt am Konto und reist in `Period.tz_name` mit —
+derselbe Weg wie `Period.lang`, aus demselben Grund. `REPORT_TZ` ist dabei vom
+Gesetz zum **Vorgabewert** geworden; siehe „Zeitzone".
 
 ### Eine Währung, nicht alle addiert
 
@@ -1583,6 +1599,66 @@ Buchungsliste als `<template>` pro Segment. Kein Token, kein `fetch`, und die
 Formatierung von Geld bleibt im Template. Jede Grafik hat ihren Tabellenzwilling
 unter „Zahlen als Tabelle" — die Fassung, die ohne Farbe, ohne Maus und im
 Ausdruck funktioniert.
+
+## Zeitzone
+
+`users.timezone` (Migration 0011, Text mit `server_default 'Europe/Berlin'`,
+kein Postgres-Enum — dieselbe Regel wie bei `language` und den Statuswerten).
+Umgestellt wird im Einstellungsfenster über `POST /api/me/timezone`. Das
+Vokabular steht in `app/services/timezones.py`.
+
+**Gespeichert wird weiterhin ausschließlich UTC.** Die Zone entscheidet nur,
+wie ein Zeitstempel *gelesen* wird — und zwar an zwei Stellen, die
+zusammengehören:
+
+- was in der Oberfläche steht (die Jinja-Filter `datum` und `zeitpunkt`),
+- **in welchen Monat eine Buchung fällt** (`Period.tz_name`, die Monatsbalken,
+  die Abo-Fälligkeiten).
+
+Nur das erste zu drehen wäre die teuerste Halbheit, die hier möglich ist: eine
+Buchung stünde sichtbar am 2. März und zählte im Februar mit. Ein Test hält
+beides an derselben Buchung fest.
+
+Der Vorgabewert ist `Europe/Berlin` und das ist keine Beliebigkeit: genau das
+stand bis August 2026 als `reporting.REPORT_TZ` fest im Code. Ein Konto, das
+nie etwas einstellt, verhält sich danach exakt wie vorher — alles andere hätte
+rückwirkend jede Auswertung anders aussehen lassen.
+
+Vier Dinge, die daran hängen:
+
+- **Tolerant beim Lesen, eng beim Schreiben.** `normalize()` fällt bei einem
+  kaputten Wert still auf die Vorgabe zurück; `POST /api/me/timezone` antwortet
+  auf eine unbekannte Zone mit 422. Dieselbe Aufteilung wie bei
+  `i18n.normalize()`, und aus demselben Grund.
+- **Geprüft wird gegen `zoneinfo`, nicht gegen die Auswahlliste.**
+  `COMMON_TIMEZONES` ist eine Handauswahl von rund fünfzig Zonen — die volle
+  IANA-Liste hat gut vierhundert Einträge und ist eine Auswahlliste, in der
+  niemand etwas findet. Wer `Pacific/Chatham` braucht, setzt sie über die API;
+  das Formular hängt einen so gesetzten Wert vorn an, wie beim Zahlart-Feld.
+- **Kein CHECK in der DB.** Die Zonendatenbank ändert sich mehrmals im Jahr,
+  und ein CHECK darauf wäre eine Migration bei jedem tzdata-Update.
+- **Die Abos haben weiterhin keine eigene Zone.** `booked_at_for()` bekommt
+  dieselbe wie die Auswertung durchgereicht. Eine zweite Festlegung wäre der
+  Driftfall, bei dem eine Abo-Buchung vom Monatsersten in der einen Ansicht im
+  März und in der anderen im Februar landet.
+
+### Die drei Eingabefelder rechnen an einem Ort
+
+`/neu`, die Prüfseite und der Bearbeiten-Dialog haben je ein
+`datetime-local`-Feld. Alle drei zeigen und lesen **Wanduhrzeit in der Zone des
+Kontos**; die Umrechnung steht als `I18N.toLocalField` / `.fromLocalField` in
+`base.html` und nirgends sonst. Vorher hatte jede Seite ihre eigene Fassung —
+zwei über den Browser-Offset, eine über UTC.
+
+Der Offset kommt aus `Intl` (`timeZoneName: 'longOffset'`) und nicht aus einer
+Tabelle: er hängt vom Zeitpunkt ab, und ein im Sommer abgelesener Wert wäre im
+Winter eine Stunde daneben. `fromLocalField` iteriert deshalb zweimal — der
+gesuchte Zeitpunkt bestimmt den Offset, mit dem man ihn ausrechnet.
+
+**Die Zone des Browsers zählt dabei nicht**, mit genau einer Ausnahme: auf der
+Anmeldeseite gibt es noch kein Konto, dort steht `tz: null` und `Intl` nimmt
+die des Browsers. Dieselbe Ausnahme wie bei `Accept-Language`, und aus
+demselben Grund.
 
 ## Sprachen
 

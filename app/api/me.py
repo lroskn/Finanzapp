@@ -20,6 +20,8 @@ from app.schemas.auth import (
     MeOut,
     PasswordChange,
     SessionOut,
+    TimezoneChange,
+    TimezoneOut,
     TokenOut,
 )
 from app.services import sessions as session_service
@@ -39,6 +41,7 @@ async def read_me(user: CurrentUser) -> MeOut:
         api_token_created_at=user.api_token_created_at,
         has_password=user.password_hash != UNUSABLE_PASSWORD,
         language=user.language,
+        timezone=user.timezone,
     )
 
 
@@ -102,3 +105,28 @@ async def change_language(
     Seite, um sie überall zu sehen.
     """
     return LanguageOut(language=await user_service.set_language(session, user, payload.language))
+
+
+@router.post("/me/timezone", response_model=TimezoneOut, summary="Zeitzone setzen")
+async def change_timezone(
+    payload: TimezoneChange, user: CurrentUser, session: SessionDep, lang: CurrentLanguage
+) -> TimezoneOut:
+    """Stellt die Zeitzone dieses Kontos um.
+
+    Sie entscheidet über zwei Dinge zugleich: wie ein Zeitstempel angezeigt
+    wird **und in welchen Monat eine Buchung fällt**. Die Zahlen der Auswertung
+    ändern sich damit rückwirkend — nicht die Daten, aber ihre Einordnung.
+    Gespeichert bleibt alles in UTC.
+
+    Eine unbekannte Zone ist 422 und keine stille Rückstellung auf die Vorgabe:
+    beim Lesen ist ``timezones.normalize()`` nachsichtig, hier hat jemand
+    ausdrücklich etwas gewählt.
+    """
+    try:
+        name = await user_service.set_timezone(session, user, payload.timezone)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=i18n.t("error.unknown_timezone", lang, timezone=payload.timezone),
+        ) from exc
+    return TimezoneOut(timezone=name)

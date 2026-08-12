@@ -52,6 +52,34 @@
     </div>
   </fieldset>
 
+  {# ------------------------------------------------------------ Zeitzone #}
+  {#  Wie die Sprache am Konto und nicht am Browser — und aus einem stärkeren
+      Grund: diese Einstellung entscheidet nicht nur, was dasteht, sondern in
+      welchen Monat eine Buchung fällt. Vom Browser abgeleitet spränge die
+      Auswertung um, sobald jemand mit dem Telefon im Urlaub nachsieht.
+
+      Die Liste ist eine Handauswahl (timezones.COMMON_TIMEZONES). Wer über die
+      API etwas anderes gesetzt hat, bekommt es hier vorn angehängt — dieselbe
+      Bauart wie beim Zahlart-Feld im Bearbeiten-Dialog, damit die Auswahl den
+      eingestellten Wert nicht beim ersten Speichern still überschreibt. #}
+  <fieldset>
+    <legend>{{ t('settings.timezone') }}</legend>
+    <p class="hint" style="margin-bottom:.6rem">{{ t('settings.timezone_hint') }}</p>
+    <div class="idrow">
+      <select data-el="timezone" style="flex:1; min-width:12rem">
+        {% if tz not in timezones %}
+          <option value="{{ tz }}" selected>{{ tz }}</option>
+        {% endif %}
+        {% for name in timezones %}
+          <option value="{{ name }}" {% if name == tz %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      <button type="button" class="ghost" data-act="save-timezone">
+        {{ t('settings.timezone_submit') }}
+      </button>
+    </div>
+  </fieldset>
+
   {# -------------------------------------------------------------- Token #}
   <fieldset>
     <legend>{{ t('settings.token') }}</legend>
@@ -121,7 +149,7 @@
                 {{ row.user_agent or t('settings.device_unknown') }}
                 {% if current %}<span class="tag">{{ t('settings.this_session') }}</span>{% endif %}
               </td>
-              <td class="date">{{ row.last_seen_at | zeitpunkt }} UTC</td>
+              <td class="date">{{ row.last_seen_at | zeitpunkt }}</td>
               <td class="date">{{ row.expires_at | datum }}</td>
             </tr>
           {% endfor %}

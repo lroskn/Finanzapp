@@ -79,7 +79,7 @@ class NumberFormat:
     group: str
     decimal: str
     # Uhrzeit bleibt in allen drei Sprachen 24-stündig. Die Zeiten in dieser App
-    # stehen ausnahmslos in Tabellen und sind mit „UTC" beschriftet; ein
+    # stehen ausnahmslos in Tabellen und tragen die Zone in der Fußzeile; ein
     # „2:30 PM" daneben wäre schmaler lesbar, nicht besser.
     date: str  # {d}, {m}, {mon}, {y}
     date_time: str  # {date}, {time}
@@ -238,8 +238,12 @@ def format_date(value: datetime | date, lang: str) -> str:
 def format_time(value: datetime, lang: str) -> str:
     """Uhrzeit, in allen Sprachen 24-stündig.
 
-    Die Zeiten dieser App stehen ausnahmslos in Tabellen und tragen ein „UTC"
-    daneben; ein „2:30 PM" wäre dort schmaler lesbar, nicht freundlicher.
+    Die Zeiten dieser App stehen ausnahmslos in Tabellen, und die Zone steht in
+    der Fußzeile; ein „2:30 PM" wäre dort schmaler lesbar, nicht freundlicher.
+
+    Gedreht wird **vorher**, in ``app/web/views.py:_local``. Diese Funktion
+    formatiert nur, was sie bekommt — sie kennt keine Zone und soll auch keine
+    kennen, sonst gäbe es zwei Stellen, an denen umgerechnet wird.
     """
     del lang  # bewusst gleich in allen Sprachen — siehe Docstring
     return f"{value.hour:02d}:{value.minute:02d}"

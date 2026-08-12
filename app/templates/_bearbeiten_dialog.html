@@ -34,12 +34,11 @@
 
   <div class="row">
     <label>
-      {{ t('common.date') }} <span class="hint">UTC</span>
-      {# UTC und nicht Ortszeit: die Zeile dahinter zeigt UTC, die Fußzeile
-         sagt es, und eine Umrechnung nur in diesem einen Feld wäre der
-         Sprung, den niemand bemerkt. /neu darf das anders halten — dort tippt
-         ein Mensch ein, wann etwas war, hier korrigiert er einen gespeicherten
-         Wert, den er gerade gesehen hat. #}
+      {{ t('common.date') }} <span class="hint">{{ tz }}</span>
+      {# Ortszeit des Kontos, dieselbe wie in der Zeile dahinter und in der
+         Fußzeile. Die Zone steht dabei, weil dieses Feld einen gespeicherten
+         Zeitpunkt korrigiert — anders als auf /neu, wo jemand eintippt, wann
+         etwas war. #}
       <input type="datetime-local" data-el="booked">
     </label>
     <label>
@@ -141,25 +140,19 @@
   let current = null;   // die Buchung, die gerade offensteht
   let sign = -1;        // -1 = Ausgabe, +1 = Einnahme
 
-  /* ---------- Datum: UTC in beide Richtungen ---------------------------- */
+  /* ---------- Datum: Ortszeit in beide Richtungen ------------------------ */
 
   /* Ein datetime-local-Feld kennt keine Zeitzone; es zeigt, was man
-     hineinschreibt. Wir schreiben die UTC-Bestandteile hinein und lesen sie
-     genauso wieder heraus — damit steht im Feld exakt die Zeit, die die
-     Buchungsliste anzeigt, und das Speichern verschiebt nichts. */
-  const pad = (n) => String(n).padStart(2, "0");
+     hineinschreibt. Hinein kommt deshalb die Wanduhrzeit in der Zone des
+     Kontos und genauso wieder heraus — damit steht im Feld exakt die Zeit, die
+     die Buchungsliste daneben anzeigt, und das Speichern verschiebt nichts.
 
-  function toField(iso) {
-    const d = new Date(iso);
-    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}` +
-           `T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
-  }
-
-  function fromField(value) {
-    // Das "Z" macht aus der Eingabe wieder UTC. Ohne läse Date() sie als
-    // Ortszeit, und jede Korrektur schöbe den Zeitpunkt um den Offset.
-    return new Date(`${value}:00Z`).toISOString();
-  }
+     Bis August 2026 stand hier UTC, und das war damals richtig: die Liste
+     zeigte auch UTC. Seit die Zeitzone am Konto hängt, wäre es der einzige
+     Ort in der App, an dem eine andere Zeit steht als überall sonst. Die
+     Umrechnung selbst liegt in base.html, damit es von ihr eine gibt. */
+  const toField = window.I18N.toLocalField;
+  const fromField = window.I18N.fromLocalField;
 
   /* ---------- Sperren --------------------------------------------------- */
 

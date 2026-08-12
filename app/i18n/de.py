@@ -61,7 +61,7 @@ MESSAGES: dict[str, str] = {
     "common.sign_group": "Vorzeichen",
     "common.receipt_name": "Bezeichnung vom Beleg",
     "common.receipt_total": "Belegsumme",
-    "common.footer_utc": "Zeiten in UTC",
+    "common.footer_tz": "Zeiten in {tz}",
     "common.footer_cents": "Beträge in Cent gespeichert",
     # Beispielwerte in Platzhaltern. Die drei unteren bleiben in allen Sprachen
     # gleich: sie zeigen *Daten* (eine Warengruppe, eine Kategorie, eine
@@ -135,9 +135,9 @@ MESSAGES: dict[str, str] = {
     "review.footer": "Ein Beleg verlässt diese Liste, sobald er gebucht ist",
     # ------------------------------------------------------- Beleg prüfen
     "review_detail.title": "Beleg prüfen",
-    "review_detail.uploaded_at": "hochgeladen {datetime} UTC",
+    "review_detail.uploaded_at": "hochgeladen {datetime}",
     "review_detail.already_booked": (
-        "Dieser Beleg ist bereits gebucht: {amount} bei {merchant}, {datetime} UTC."
+        "Dieser Beleg ist bereits gebucht: {amount} bei {merchant}, {datetime}."
     ),
     "review_detail.to_overview": "Zur Übersicht",
     "review_detail.image_alt": "Belegbild",
@@ -145,7 +145,7 @@ MESSAGES: dict[str, str] = {
     "review_detail.total_label": "Belegsumme in Euro",
     "review_detail.total_hint": "Die gedruckte SUMME, ohne Vorzeichen.",
     "review_detail.booked_at": "Zeitpunkt laut Beleg",
-    "review_detail.booked_at_hint": "Ortszeit, wird nach UTC umgerechnet.",
+    "review_detail.booked_at_hint": "Ortszeit deines Kontos, gespeichert wird UTC.",
     "review_detail.category_hint_html": (
         "Gilt für den <em>ganzen</em> Beleg und steht später in der Buchungsliste. "
         "Was die einzelne Bonzeile ist, ist ihre Warengruppe — die Spalte unten. "
@@ -184,7 +184,7 @@ MESSAGES: dict[str, str] = {
     "new.amount_label": "Betrag in Euro",
     "new.booked_at": "Zeitpunkt",
     "new.booked_at_hint": (
-        "Leer lassen für jetzt. Eingabe ist Ortszeit und wird nach UTC umgerechnet."
+        "Leer lassen für jetzt. Eingabe ist Ortszeit deines Kontos und wird nach UTC umgerechnet."
     ),
     "new.submit": "Buchung anlegen",
     "new.legend_receipt": "Beleg",
@@ -353,6 +353,14 @@ MESSAGES: dict[str, str] = {
         "und gehören allen Benutzern gemeinsam, nicht der Beschriftung."
     ),
     "settings.language_submit": "Sprache übernehmen",
+    "settings.timezone": "Zeitzone",
+    "settings.timezone_hint": (
+        "Gilt für die Anzeige **und** für die Monatsgrenzen der Auswertung: eine "
+        "Buchung vom 1. März 00:30 Ortszeit gehört in den März. Gespeichert wird "
+        "weiterhin ausschließlich UTC — die Umstellung ändert keine Daten, nur "
+        "ihre Einordnung."
+    ),
+    "settings.timezone_submit": "Zeitzone übernehmen",
     "settings.devices": "Angemeldete Geräte",
     "settings.device": "Gerät",
     "settings.last_seen": "Zuletzt gesehen",
@@ -527,6 +535,7 @@ MESSAGES: dict[str, str] = {
     "error.llm_unreachable": "Sprachmodell nicht erreichbar: {detail}",
     "error.alias_empty": "Bezeichnung {name} ergibt normalisiert keinen Schlüssel",
     "error.unknown_language": "Unbekannte Sprache {language}",
+    "error.unknown_timezone": "Unbekannte Zeitzone {timezone}",
     "error.subscription_not_found": "Abo nicht gefunden",
     "error.subscription_end_before_start": "Das Ende darf nicht vor dem Beginn liegen",
     "error.subscription_interval": "Unbekannter Rhythmus {unit}, erlaubt sind {allowed}",
@@ -635,6 +644,7 @@ MESSAGES: dict[str, str] = {
     "js.password_changed": "Passwort geändert.",
     "js.logout_all_confirm": "Alle anderen Geräte abmelden?",
     "js.language_saved": "Sprache geändert.",
+    "js.timezone_saved": "Zeitzone geändert.",
     "js.image_not_loadable": "Bild nicht ladbar: {message}",
     "js.name_unsure_title": (
         "Diese Bezeichnung hat die Erkennung unsicher gelesen — bitte gegen den Bon "

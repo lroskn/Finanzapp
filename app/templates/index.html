@@ -35,7 +35,8 @@
                   aria-haspopup="dialog" data-detail="detail-{{ row.id }}"
                   title="{{ t('transactions.show_items') }}"
                 {% endif %}>
-              {# booked_at ist UTC; Anzeige ist Sache des Templates, nicht der Datenschicht. #}
+              {# booked_at ist UTC gespeichert; der Filter dreht in die Zone des Kontos.
+                 Anzeige ist Sache des Templates, nicht der Datenschicht. #}
               <td class="date">{{ row.transaction.booked_at | zeitpunkt }}</td>
               <td>
                 {{ row.transaction.merchant or "—" }}
@@ -122,7 +123,7 @@
         <template id="detail-{{ row.id }}">
           <h2>{{ row.transaction.merchant or t('transactions.booking') }}</h2>
           <p class="sub">
-            {{ row.transaction.booked_at | zeitpunkt }} UTC ·
+            {{ row.transaction.booked_at | zeitpunkt }} ·
             {{ row.transaction.category or t('report.no_category') }} ·
             {% if row.is_own %}
               {{ row.transaction.payment_method | zahlart }} ·
@@ -253,7 +254,7 @@
     .hint.of { display: block; font-size: .74rem; }
   </style>
 
-  <footer>{{ t('common.footer_utc') }} · {{ t('common.footer_cents') }}</footer>
+  <footer>{{ t('common.footer_tz', tz=tz) }} · {{ t('common.footer_cents') }}</footer>
 {% endblock %}
 
 {% block scripts %}

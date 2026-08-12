@@ -579,10 +579,11 @@
     };
     const category = $("category").value.trim();
     if (category) payload.category = category;
-    // Ortszeit ohne Zone. Ohne Offset läse die API sie als UTC — im Sommer
-    // zwei Stunden daneben, bei einem Einkauf nach 22 Uhr sogar der falsche Tag.
+    // Wanduhrzeit ohne Zone, gelesen in der Zone des Kontos. Ohne Umrechnung
+    // läse die API sie als UTC — im Sommer zwei Stunden daneben, bei einem
+    // Einkauf nach 22 Uhr sogar der falsche Tag. Siehe base.html.
     if ($("booked_at").value) {
-      payload.booked_at = new Date($("booked_at").value).toISOString();
+      payload.booked_at = window.I18N.fromLocalField($("booked_at").value);
     }
 
     const btn = $("submit");
