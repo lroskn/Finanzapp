@@ -27,6 +27,7 @@ MESSAGES: dict[str, str] = {
     "nav.shared": "Compartido",
     "nav.new": "Añadir",
     "nav.review": "Revisar",
+    "nav.subscriptions": "Suscripciones",
     "nav.settings": "Ajustes",
     # --------------------------------------------------------------- Recurrente
     "common.close": "Cerrar",
@@ -201,6 +202,88 @@ MESSAGES: dict[str, str] = {
     "shared.none_open_link": "lista de movimientos",
     "shared.already_settled": "Ya saldado ({count})",
     "shared.unsettle": "deshacer",
+    # --- Suscripciones ----------------------------------------------------
+    # Los ejemplos en los marcadores (Netflix) son idénticos en todos los
+    # idiomas — son datos, no interfaz.
+    "subs.title": "Suscripciones",
+    "subs.subtitle": (
+        "Movimientos recurrentes. Aparecen solos en cuanto vencen — la próxima "
+        "vez que abras esta página."
+    ),
+    "subs.monthly_total": "Gastos fijos al mes",
+    "subs.monthly_income": "Ingresos recurrentes",
+    "subs.count.one": "1 suscripción",
+    "subs.count.other": "{count} suscripciones",
+    "subs.add": "Añadir suscripción",
+    "subs.none": "Aún no hay suscripciones.",
+    "subs.next_due": "próxima el {date}",
+    "subs.no_next_due": "no vence nada más",
+    "subs.open_count.one": "1 vencimiento sin registrar",
+    "subs.open_count.other": "{count} vencimientos sin registrar",
+    "subs.paused": "en pausa",
+    "subs.ended": "termina el {date}",
+    "subs.shared_with": "compartida con {name}",
+    "subs.rhythm_week.one": "semanal",
+    "subs.rhythm_week.other": "cada {count} semanas",
+    "subs.rhythm_month.one": "mensual",
+    "subs.rhythm_month.other": "cada {count} meses",
+    "subs.rhythm_year.one": "anual",
+    "subs.rhythm_year.other": "cada {count} años",
+    # --- Formulario ---
+    "subs.form_new": "Nueva suscripción",
+    "subs.form_edit": "Editar suscripción",
+    "subs.f_name": "Nombre",
+    "subs.f_name_hint": "p. ej. Netflix",
+    "subs.f_merchant": "Comercio en el movimiento",
+    "subs.f_merchant_hint": "vacío = igual que el nombre",
+    "subs.f_amount": "Importe",
+    "subs.f_sign_out": "Gasto",
+    "subs.f_sign_in": "Ingreso",
+    "subs.f_category": "Categoría",
+    "subs.f_payment": "Método de pago",
+    "subs.f_note": "Nota",
+    "subs.f_rhythm": "Ritmo",
+    "subs.f_every": "cada",
+    "subs.f_unit_week": "semanas",
+    "subs.f_unit_month": "meses",
+    "subs.f_unit_year": "años",
+    "subs.f_anchor_day": "el día",
+    "subs.f_anchor_day_hint": (
+        "vacío = el día del inicio. El 31 pasa al último día en meses cortos."
+    ),
+    "subs.f_anchor_month": "en el mes",
+    "subs.f_starts_on": "Inicio",
+    "subs.f_active": "activa",
+    "subs.f_share": "Reparto",
+    "subs.f_share_none": "no repartir",
+    "subs.f_share_id": "ID de usuario",
+    "subs.f_share_hint": (
+        "Vale a partir del próximo vencimiento. Los repartos ya creados se mantienen."
+    ),
+    "subs.f_icon": "Icono",
+    "subs.f_icon_domain": "Dominio del servicio",
+    "subs.f_icon_domain_hint": (
+        "Se descarga una sola vez del propio servicio y luego se queda aquí. "
+        "Sin rodeo por un servicio de favicons — ese sabría qué suscripciones "
+        "hay aquí. Si falla, se mantiene la ficha con la letra."
+    ),
+    "subs.f_icon_fetch": "descargar",
+    "subs.f_icon_upload": "imagen propia",
+    "subs.f_icon_remove": "Quitar icono",
+    "subs.f_icon_after_save": "El icono se puede poner en cuanto se guarde la suscripción.",
+    "subs.save": "Guardar",
+    "subs.cancel": "Cancelar",
+    "subs.edit": "editar",
+    "subs.end": "terminar",
+    "subs.delete_title": "Eliminar suscripción (los movimientos se mantienen)",
+    # --- Terminar, también con efecto retroactivo ---
+    "subs.end_title": "Terminar suscripción",
+    "subs.end_hint": (
+        "Último vencimiento que cuenta. Si está en el pasado, los movimientos "
+        "posteriores se eliminan de nuevo."
+    ),
+    "subs.end_last": "Último vencimiento",
+    "subs.end_confirm": "Terminar",
     # ------------------------------------------------------- Diálogo compartir
     "share.title": "Compartir el movimiento",
     "share.public_id_label": "ID de usuario de la otra persona",
@@ -405,6 +488,15 @@ MESSAGES: dict[str, str] = {
     "error.llm_unreachable": "No se llega al modelo de lenguaje: {detail}",
     "error.alias_empty": "El nombre {name} se normaliza a una clave vacía",
     "error.unknown_language": "Idioma desconocido {language}",
+    "error.subscription_not_found": "Suscripción no encontrada",
+    "error.subscription_end_before_start": "El fin no puede ser anterior al inicio",
+    "error.subscription_interval": "Ritmo desconocido {unit}, se permiten {allowed}",
+    "error.icon_domain_invalid": "{domain} no parece un dominio",
+    "error.icon_domain_blocked": "{domain} no apunta a la red abierta",
+    "error.icon_not_found": "No se encontró ningún icono utilizable en {domain}",
+    "error.icon_not_an_image": "Esto no es un PNG, JPEG, GIF ni ICO",
+    "error.icon_too_large": "La imagen supera los {limit} KB",
+    "error.icon_missing": "Esta suscripción no tiene icono",
     # ---------------------------------------------------------- Textos en JS
     "js.session_expired": "La sesión ha caducado — vuelve a iniciarla.",
     "js.session_expired_redirect": "La sesión ha caducado — vamos a la página de acceso.",
@@ -429,6 +521,23 @@ MESSAGES: dict[str, str] = {
     "js.share_other_person": "la otra persona",
     "js.share_owes_you": "{who} te deberá entonces {amount}.",
     "js.share_you_owe": "Deberás entonces {amount} a {who}.",
+    "js.subs_save_failed": "No se pudo guardar la suscripción",
+    "js.subs_delete_confirm": (
+        "¿Eliminar la suscripción? Los movimientos ya creados se mantienen — "
+        "para quitarlos, termina la suscripción en una fecha."
+    ),
+    "js.subs_icon_failed": "No se pudo poner el icono",
+    "js.subs_end_failed": "No se pudo terminar la suscripción",
+    "js.subs_backfill.one": "Creará 1 movimiento con efecto retroactivo ({amount}).",
+    "js.subs_backfill.other": "Creará {count} movimientos con efecto retroactivo ({amount}).",
+    "js.subs_backfill_none": "De momento no creará ningún movimiento.",
+    "js.subs_end_removes.one": "Se eliminará 1 movimiento ({amount}).",
+    "js.subs_end_removes.other": "Se eliminarán {count} movimientos ({amount}).",
+    "js.subs_end_removes_none": "No se eliminará ningún movimiento.",
+    "js.subs_end_keep": "mantener",
+    "js.subs_end_blocked": "Se mantiene en todo caso:",
+    "js.subs_blocked_settled_share": "reparto saldado — ha habido dinero de por medio",
+    "js.subs_blocked_attachment": "tiene un recibo adjunto",
     "js.share_needs_items": "Elige al menos un elemento.",
     "js.share_needs_id": "Escribe el ID de usuario de la otra persona.",
     "js.transaction": "Movimiento",

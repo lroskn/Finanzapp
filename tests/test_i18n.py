@@ -230,7 +230,7 @@ async def test_ringbeschriftungen_folgen_der_sprache(
 # Die Seiten
 # --------------------------------------------------------------------------- #
 
-PAGES = ["/", "/buchungen", "/geteilt", "/neu", "/pruefen", "/einstellungen"]
+PAGES = ["/", "/buchungen", "/geteilt", "/neu", "/pruefen", "/abos", "/einstellungen"]
 
 
 @pytest.mark.parametrize("lang", i18n.LANGUAGES)

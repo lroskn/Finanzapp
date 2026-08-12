@@ -23,6 +23,12 @@ Buchung selbst bleibt unverändert bei dem, der sie erfasst hat; ausgerechnet
 wird die Sicht darauf in `app/services/ledger.py`. Geteilt werden kann die
 ganze Buchung oder einzelne Elemente.
 
+**Abos buchen von selbst.** Als einzige Stelle in dieser App — sonst kommt
+nichts ohne einen Menschen in die Zahlen. Das Gegengewicht ist ein rückwirkend
+setzbares Enddatum, das die zu viel erzeugten Buchungen wieder wegräumt.
+Einen Scheduler gibt es dafür nicht: der Nachhol-Lauf hängt am Seitenaufruf,
+und die Fälligkeiten sind abgeleitet statt gespeichert. Details unter „Abos".
+
 Die Oberfläche gibt es auf **Deutsch, Englisch und Spanisch**; die Sprache hängt
 am Konto, nicht am Browser. Was ein Mensch eingetippt hat — Kategorien,
 Warengruppen, Zahlarten — bleibt dabei stehen, wie es eingetippt wurde. Details
@@ -109,9 +115,11 @@ Bankanbindung, PayPal etc. andocken, ohne das Schema zu ändern.
 
 - `source` ist ein freies Textfeld, aber praktisch eine Enum:
   `manual` (Handeingabe / API), `receipt` (auf der Prüfseite aus einem
-  Belegbild gebucht), später z. B. `dkb`, `paypal`.
+  Belegbild gebucht), `subscription` (von einem Abo erzeugt), später z. B.
+  `dkb`, `paypal`.
 - `external_id` ist die ID **im Quellsystem**. Bei `manual` wird dort der
-  `Idempotency-Key` abgelegt, bei `receipt` der `sha256` des Belegbildes.
+  `Idempotency-Key` abgelegt, bei `receipt` der `sha256` des Belegbildes, bei
+  `subscription` `<abo_id>:<fälligkeitsdatum>`.
 - `UNIQUE (source, external_id)` ist die Deduplizierungs-Klammer. `NULL` in
   `external_id` ist erlaubt und kollidiert in Postgres nicht mit sich selbst —
   Buchungen ohne Idempotency-Key sind also beliebig oft anlegbar.
@@ -143,8 +151,12 @@ users ──1:n──> user_sessions
   │              │                    │  └─1:n─> expense_share_items
   │              │                    └──> users (counterpart)
   │              │
-  └──1:n──> attachments   (transaction_id ist NULLABLE:
-                           ein Beleg kann vor der Buchung da sein)
+  ├──1:n──> attachments   (transaction_id ist NULLABLE:
+  │                        ein Beleg kann vor der Buchung da sein)
+  │
+  └──1:n──> subscriptions  (bewusst **ohne** Beziehung zu transactions:
+                            die Verbindung ist source='subscription' plus
+                            external_id='<abo_id>:<datum>' — siehe „Abos")
 
 product_aliases              (bewusst ohne Beziehung zu line_items **und**
                               ohne user_id — geteiltes Nachschlagewerk)
@@ -1050,6 +1062,198 @@ niemand), deshalb ist der Join zwischen beiden Fassungen eindeutig.
 gedeckelt, und sie braucht ihre Elemente ohnehin als Objekte. Ein UNION lieferte
 Spalten, aus denen doch wieder nachgeladen werden müsste.
 
+## Abos
+
+Wiederkehrende Buchungen. `/abos` zeigt sie als Gitter, angelegt und geändert
+wird über `/api/subscriptions`. Ein Abo ist **keine Buchung**, sondern die
+Vorschrift, nach der welche entstehen — was daraus wird, ist eine gewöhnliche
+Zeile in `transactions` mit `source='subscription'`.
+
+Deshalb kostet das Feature **keine Änderung an `transactions`**: das
+`source`-Muster trägt es, und mit
+`external_id = '<abo_id>:<fälligkeitsdatum>'` fängt die vorhandene Klammer
+`UNIQUE (user_id, source, external_id)` jede doppelte Fälligkeit ab. Es gibt
+bewusst keine Spalte `subscription_id` — eine neue Quelle fasst das Schema
+nicht an. Der **Tag** steht im Schlüssel und nicht der Monat, damit derselbe
+Aufbau wöchentliche und quartalsweise Abos ohne Sonderfall trägt.
+
+### Hier bucht zum ersten Mal die Maschine
+
+Das ist der Bruch mit dem Rückgrat dieser App, und er gehört benannt: OCR endet
+nie auf `done` (erzwungen in `OCRResult.__post_init__`), die LLM-Schicht
+schreibt ausschließlich Vorschläge, die Prüfseite wartet auf einen Klick.
+Sonst kommt **nichts** ohne einen Menschen in die Zahlen. Ein Abo schon.
+
+Der Preis dafür ist eine bestimmte Sorte Fehler: du kündigst Netflix, vergisst
+das Abo, und die App bucht monatelang Ausgaben, die es nicht gibt. Der Saldo
+driftet lautlos von der Realität weg — und der Saldo ist die große Zahl auf der
+Startseite.
+
+Das Gegengewicht ist **`ends_on`, auch rückwirkend**: wer zu spät kündigt,
+trägt das Enddatum nach, und die Buchungen danach verschwinden wieder. Genau
+deshalb sind die vier Bremsen unten kein Beiwerk, sondern der Grund, warum die
+Automatik tragbar ist. Wer sie wegoptimiert, hat das Feature nicht billiger
+gemacht, sondern seine Begründung entfernt.
+
+### Fälligkeiten stehen nirgends
+
+Es gibt kein `next_due`, das fortgeschrieben würde. Was offen ist, ist die
+Differenz aus `due_dates()` und den vorhandenen `external_id`-Werten —
+dieselbe Entscheidung wie beim Zeilenparser („Nichts wird gespeichert, jeder
+Aufruf rechnet neu"). Ein gespeicherter Zeiger müsste nach jedem Ausfall, jeder
+Korrektur und jedem rückwirkenden Enddatum nachgezogen werden.
+
+Daraus folgt der Auslöser: **es gibt keinen Scheduler und es braucht keinen.**
+Der Nachhol-Lauf hängt als BackgroundTask an `require_session` in
+`app/web/views.py` — an der Dependency und nicht in den einzelnen Handlern,
+damit eine neue Seite ihn nicht vergessen kann. Weil die Fälligkeiten
+abgeleitet und die Schlüssel eindeutig sind, ist er von Natur aus idempotent:
+zwei Tabs gleichzeitig laufen in den IntegrityError und werden geschluckt, ein
+LXC, der drei Tage aus war, bucht beim ersten Seitenaufruf korrekt datiert nach.
+
+Der Preis: wer die App zwei Monate nicht öffnet, hat zwei Monate lang keine
+Abo-Buchungen in der DB. Sie erscheinen in dem Moment, in dem er hinsieht — mit
+dem richtigen Datum. Für Auswertungen ist das folgenlos, weil niemand sie sieht,
+ohne die Seite zu öffnen. Wer per Shortcut arbeitet, ruft
+`POST /api/subscriptions/catch-up` auf.
+
+### Der Rhythmus
+
+`interval_unit` (`week` | `month` | `year`) mal `interval_count`, dazu
+`anchor_day` und bei Jahresrhythmus `anchor_month`. Kein RRULE aus dem
+iCal-Umfeld: das wäre eine Abhängigkeit und ein Parser für einen Haushalt mit
+zehn Abos.
+
+Zwei Eigenschaften der Kalenderrechnung sind nicht verhandelbar, beide in
+`app/services/subscriptions.py` und beide mit Test:
+
+- **Gerechnet wird auf dem Monatsindex, geklemmt erst danach.** Wer den
+  Monatsschritt auf das jeweils geklemmte Vordatum addiert, bekommt
+  `31.01. → 28.02. → 28.03. → 28.04.`: das Abo wandert nach einem kurzen
+  Februar dauerhaft nach vorn. Richtig ist `31.01. → 28.02. → 31.03.`
+- **Geklemmt wird nach unten, nie nach oben.** Der 31. im Februar wird zum 28.,
+  nicht zum 3. März. Ein in den Folgemonat gerutschter Termin läge in der
+  falschen Spalte der Monatsbalken, und das fällt Monate später auf.
+
+`booked_at` ist lokale Mitternacht des Fälligkeitstags, nach UTC gedreht — die
+Rundreise, die `booked_at AT TIME ZONE 'Europe/Berlin'` in der Auswertung
+ohnehin macht. `REPORT_TZ` kommt dafür aus `reporting.py` und wird nicht
+danebengestellt; eine zweite Festlegung derselben Zone wäre der Driftfall, bei
+dem eine Abo-Buchung am Monatsersten in einer Ansicht im März und in der
+anderen im Februar landet.
+
+### Kündigen, auch zu spät
+
+`ends_on` ist die letzte Fälligkeit, **inklusive**, und darf in der
+Vergangenheit liegen. Dabei werden bereits erzeugte Buchungen wieder entfernt —
+die einzige Stelle in dieser App, an der eine Buchung gelöscht wird.
+
+Vertretbar ist das, weil die App nur zurücknimmt, was sie **selbst** behauptet
+hat: sie hat auf die Annahme hin gebucht, der Vertrag laufe noch. Streng auf
+`source='subscription'` begrenzt, mit Vorschau (`POST …/end/preview` ändert
+nichts) und vier Bremsen:
+
+1. **Vorschau vor dem Löschen.** Die Zahl steht vor dem Klick auf dem Schirm.
+2. **Ein ausgeglichener Anteil blockiert** (`settled_at`) — es ist echtes Geld
+   geflossen.
+3. **Ein angehängter Beleg blockiert.** `attachments.transaction_id` ist
+   `ON DELETE SET NULL`, der Beleg käme sonst als ungebucht nach `/pruefen`
+   zurück.
+4. **`keep_transaction_ids` lässt einzelne stehen** — für „zu spät gekündigt,
+   aber die Julizahlung ist wirklich abgebucht worden".
+
+**Löschen eines Abos löscht keine Buchungen.** Wer die loswerden will, setzt
+ein Enddatum. Die Regel wegzuwerfen darf nicht rückwirkend jeden betroffenen
+Monat schrumpfen lassen.
+
+### Was sich ändern darf und was bleibt
+
+Eine Änderung am Abo wirkt ab der **nächsten** Fälligkeit. Bereits erzeugte
+Buchungen bleiben stehen — auch bei einer Preisänderung, und deshalb braucht es
+keine Preishistorie: **die Buchungen sind die Preishistorie.** Dieselbe Regel
+wie bei `line_items.category`, aus demselben Grund.
+
+Das gilt auch für den hinterlegten Anteil (`share_counterpart_id`,
+`share_mode`): jede erzeugte Buchung bekommt ihn mit, ein Wechsel gilt ab der
+nächsten. Gebaut wird er im Lauf selbst und nicht über `shares.create_share()`
+— die Funktion committet intern und risse den Lauf in viele
+Einzeltransaktionen. Die Rechenvorschrift (`amount_for_mode`) kommt trotzdem
+von dort, damit es davon eine gibt; zu verteilen ist nichts, eine Abo-Buchung
+hat keine Elemente.
+
+`share_counterpart_id` ist `ON DELETE SET NULL`, und deshalb steht auf der
+Paarung „Gegenpart und Modus gemeinsam" **kein CHECK**: Postgres macht aus dem
+SET NULL ein UPDATE, ein CHECK ließe daran die ganze Benutzerlöschung
+scheitern. Geprüft wird im Schema; `shares_automatically` verlangt ohnehin
+beides, ein zurückgebliebener Modus ohne Gegenpart teilt einfach nicht mehr.
+
+### Notbremse und Vorschau
+
+Über `MAX_BOOKINGS_PER_RUN` (400) offenen Fälligkeiten bucht der Lauf **gar
+nichts** und schreibt `log.error` mit dem verdächtigen `starts_on`. Kürzen wäre
+in beide Richtungen schlechter: die neuesten 400 lassen eine Lücke, die kein
+späterer Lauf schließt, die ältesten 400 lassen das Abo bei jedem Seitenaufruf
+ein Stück weiter durch seine eigene Vergangenheit kriechen.
+
+Der Regelfall ist vorher abgefangen: `POST /api/subscriptions/preview`
+antwortet, ohne zu speichern, und das Formular zeigt beim Tippen „legt
+rückwirkend 80 Buchungen an". Das ist der Schutz vor „Netflix seit 2019" — der
+Mensch entscheidet, nicht eine stille Deckelung.
+
+### Fixkosten pro Monat
+
+`monthly_cents()` rechnet den Betrag auf einen Monat um. Bei Monaten und Jahren
+exakt, **bei Wochen eine Näherung** (52/12 ≈ 4,33): wer wöchentlich zahlt,
+zahlt in einem langen Monat fünfmal. Die Kennzahl beantwortet „womit muss ich
+ungefähr rechnen"; was tatsächlich gebucht wurde, steht in der Auswertung.
+
+Ausgaben und Einnahmen stehen getrennt — ein Gehalt als Abo rechnete die
+Fixkosten sonst klein —, und Währungen werden nicht addiert, dieselbe Regel wie
+auf der Auswertungsseite.
+
+**In der Saldokurve taucht nichts davon als Prognose auf.** Die Kurve endet
+heute (siehe „Die Kurve selbst"), und eine gestrichelte Fortsetzung nähme genau
+diese Aussage kaputt.
+
+### Icons
+
+Die Kachel mit dem Anfangsbuchstaben ist der Normalfall, nicht der Notbehelf:
+sie braucht kein Netz und funktioniert immer. Der Farbton kommt aus dem Namen
+über **sha256, nicht über `hash()`** — Pythons `hash()` ist für Strings pro
+Prozess zufällig gesalzen, die Farbe wechselte sonst bei jedem Neustart des
+Containers.
+
+Darauf zwei Aufsätze: eine Domain angeben (`POST …/icon/fetch` holt einmalig
+`apple-touch-icon.png` → `-precomposed` → `favicon.ico` direkt beim Dienst) oder
+selbst ein Bild hochladen. Danach liegt die Datei unter
+`<DATA_DIR>/subscriptions/<user_id>/<abo_id>.<ext>`, mit dem Benutzer im Pfad
+wie bei den Belegen, und die App braucht dafür kein Netz mehr.
+
+**Kein Favicon-Dienst eines Dritten.** `google.com/s2/favicons` hätte die
+bessere Trefferquote und meldete Google Stück für Stück, welche Abos hier
+laufen.
+
+Die Domain kommt aus einem Eingabefeld, deshalb drei Vorsichtsmaßnahmen in
+`app/services/subscription_icons.py`:
+
+- **Nur öffentliche Ziele**, geprüft an der *aufgelösten Adresse* und bei jeder
+  Umleitung erneut (`follow_redirects=True` wäre kürzer und falsch — eine
+  erlaubte Domain dürfte dann per 302 auf `127.0.0.1` zeigen). Das ist kein
+  Angriffsszenario bei drei Konten, aber ein Vertipper soll die App nicht an
+  `ocr:8080` klopfen lassen. Es bleibt ein Zeitfenster zwischen Auflösen und
+  Verbinden; wasserdicht wäre nur ein eigener Socket-Hook.
+- **Der Inhalt entscheidet, nicht der Header.** Eine HTML-Fehlerseite mit
+  `Content-Type: image/png` ist keine Seltenheit — erkannt wird an den Magic
+  Bytes.
+- **Kein SVG.** In einem `<img>` wäre es harmlos, aber die Bild-URL ist direkt
+  aufrufbar, und dort rendert der Browser SVG als Dokument samt `<script>` —
+  unter unserer eigenen Herkunft.
+
+Ein Icon lässt sich erst **nach** dem Speichern setzen: die Datei liegt unter
+der Abo-ID, und die gibt es vorher nicht. Das Formular sagt das; die Alternative
+wäre ein Zwischenspeicher für hochgeladene Bilder gewesen — ein zweiter Zustand
+für einen Nebenschauplatz.
+
 ## Auswertung
 
 `/` ist die Startseite und zeigt einen Monat oder ein Jahr: einen farbigen
@@ -1416,7 +1620,7 @@ Siehe `.env.example`. Kurzfassung:
 | `DATABASE_URL`       | `postgresql+asyncpg://…` — Treiber muss `asyncpg` sein |
 | `API_TOKEN`          | **Nur noch für Migration 0005** — Token des Bootstrap-Benutzers |
 | `BOOTSTRAP_USER`     | Anmeldename für denselben, Default `admin`       |
-| `DATA_DIR`           | Wurzel für Belege, Default `/data`               |
+| `DATA_DIR`           | Wurzel für Belege **und Abo-Icons**, Default `/data` |
 | `LOG_LEVEL`          | `DEBUG` … `CRITICAL`                             |
 | `RECEIPT_KEEP_COUNT` | Belegbilder je Benutzer auf der Platte           |
 | `OCR_URL`            | `http://ocr:8080` — leer schaltet auf `NoopOCR`  |
@@ -1453,3 +1657,15 @@ Ebenfalls bewusst offen geblieben, obwohl die Elementteilung danach aussieht:
 derselben Person teilen will, nimmt die Teilung zurück und teilt neu. Ein
 zweiter Anteil daneben wäre der Fall, in dem niemand mehr sagen kann, ob eine
 Buchung nun zu 50 % oder zu 120 % abgegeben ist.
+
+Zu den **Abos** gehören drei Dinge, die es bewusst nicht gibt:
+
+- **Keine Prognose in der Saldokurve.** Sie endet heute, und das ist eine
+  Aussage („das ist noch nicht passiert"). Eine gestrichelte Fortsetzung aus
+  bekannten Abos nähme ihr genau die.
+- **Kein Scheduler, kein Cron, kein Worker.** Der Nachhol-Lauf hängt am
+  Seitenaufruf. Wer hier einen Dienst ergänzt, braucht dafür einen Grund, den
+  die abgeleiteten Fälligkeiten nicht schon erledigen.
+- **Keine Erinnerung, keine Benachrichtigung.** Ein Abo, das bald fällig ist,
+  meldet sich nicht — es bucht einfach. Wofür eine Vorwarnung gut wäre, ohne
+  einen Weg, sie zuzustellen, ist offen.

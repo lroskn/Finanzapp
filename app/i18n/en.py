@@ -29,6 +29,7 @@ MESSAGES: dict[str, str] = {
     "nav.shared": "Shared",
     "nav.new": "Add",
     "nav.review": "Review",
+    "nav.subscriptions": "Subscriptions",
     "nav.settings": "Settings",
     # ------------------------------------------------------------- Recurring
     "common.close": "Close",
@@ -197,6 +198,86 @@ MESSAGES: dict[str, str] = {
     "shared.none_open_link": "transaction list",
     "shared.already_settled": "Already settled ({count})",
     "shared.unsettle": "undo",
+    # --- Subscriptions ---------------------------------------------------
+    # The placeholder examples (Netflix) stay identical in every language —
+    # they are data, not interface.
+    "subs.title": "Subscriptions",
+    "subs.subtitle": (
+        "Recurring transactions. They appear on their own once they are due — "
+        "the next time you open this page."
+    ),
+    "subs.monthly_total": "Fixed costs per month",
+    "subs.monthly_income": "Recurring income",
+    "subs.count.one": "1 subscription",
+    "subs.count.other": "{count} subscriptions",
+    "subs.add": "Add subscription",
+    "subs.none": "No subscriptions yet.",
+    "subs.next_due": "next on {date}",
+    "subs.no_next_due": "nothing further due",
+    "subs.open_count.one": "1 due, not yet booked",
+    "subs.open_count.other": "{count} due, not yet booked",
+    "subs.paused": "paused",
+    "subs.ended": "ends {date}",
+    "subs.shared_with": "shared with {name}",
+    "subs.rhythm_week.one": "weekly",
+    "subs.rhythm_week.other": "every {count} weeks",
+    "subs.rhythm_month.one": "monthly",
+    "subs.rhythm_month.other": "every {count} months",
+    "subs.rhythm_year.one": "yearly",
+    "subs.rhythm_year.other": "every {count} years",
+    # --- Form ---
+    "subs.form_new": "New subscription",
+    "subs.form_edit": "Edit subscription",
+    "subs.f_name": "Name",
+    "subs.f_name_hint": "e.g. Netflix",
+    "subs.f_merchant": "Merchant on the transaction",
+    "subs.f_merchant_hint": "empty = same as the name",
+    "subs.f_amount": "Amount",
+    "subs.f_sign_out": "Expense",
+    "subs.f_sign_in": "Income",
+    "subs.f_category": "Category",
+    "subs.f_payment": "Payment method",
+    "subs.f_note": "Note",
+    "subs.f_rhythm": "Rhythm",
+    "subs.f_every": "every",
+    "subs.f_unit_week": "weeks",
+    "subs.f_unit_month": "months",
+    "subs.f_unit_year": "years",
+    "subs.f_anchor_day": "on day",
+    "subs.f_anchor_day_hint": (
+        "empty = day of the start date. The 31st moves to the last day in short months."
+    ),
+    "subs.f_anchor_month": "in month",
+    "subs.f_starts_on": "Starts",
+    "subs.f_active": "running",
+    "subs.f_share": "Split",
+    "subs.f_share_none": "do not split",
+    "subs.f_share_id": "User ID",
+    "subs.f_share_hint": "Applies from the next due date. Existing splits stay as they are.",
+    "subs.f_icon": "Icon",
+    "subs.f_icon_domain": "Domain of the service",
+    "subs.f_icon_domain_hint": (
+        "Fetched once from the service itself and kept here afterwards. No "
+        "detour via a favicon service — that one would learn which "
+        "subscriptions run here. If it fails, the letter tile stays."
+    ),
+    "subs.f_icon_fetch": "fetch",
+    "subs.f_icon_upload": "own image",
+    "subs.f_icon_remove": "Remove icon",
+    "subs.f_icon_after_save": "An icon can be set once the subscription is saved.",
+    "subs.save": "Save",
+    "subs.cancel": "Cancel",
+    "subs.edit": "edit",
+    "subs.end": "end",
+    "subs.delete_title": "Delete subscription (transactions stay)",
+    # --- Ending, also retroactively ---
+    "subs.end_title": "End subscription",
+    "subs.end_hint": (
+        "Last due date that still counts. If it is in the past, the "
+        "transactions after it are removed again."
+    ),
+    "subs.end_last": "Last due date",
+    "subs.end_confirm": "End it",
     # --------------------------------------------------------- Share dialogue
     "share.title": "Share transaction",
     "share.public_id_label": "User ID of the other person",
@@ -398,6 +479,15 @@ MESSAGES: dict[str, str] = {
     "error.llm_unreachable": "Language model unreachable: {detail}",
     "error.alias_empty": "The name {name} normalises to an empty key",
     "error.unknown_language": "Unknown language {language}",
+    "error.subscription_not_found": "Subscription not found",
+    "error.subscription_end_before_start": "The end date cannot precede the start date",
+    "error.subscription_interval": "Unknown interval {unit}, allowed are {allowed}",
+    "error.icon_domain_invalid": "{domain} does not look like a domain",
+    "error.icon_domain_blocked": "{domain} does not point to the open internet",
+    "error.icon_not_found": "No usable icon found at {domain}",
+    "error.icon_not_an_image": "That is not a PNG, JPEG, GIF or ICO",
+    "error.icon_too_large": "Image is larger than {limit} KB",
+    "error.icon_missing": "This subscription has no icon",
     # -------------------------------------------------------------- JS texts
     "js.session_expired": "Session expired — please sign in again.",
     "js.session_expired_redirect": "Session expired — continuing to the sign-in page.",
@@ -422,6 +512,23 @@ MESSAGES: dict[str, str] = {
     "js.share_other_person": "the other person",
     "js.share_owes_you": "{who} will then owe you {amount}.",
     "js.share_you_owe": "You will then owe {who} {amount}.",
+    "js.subs_save_failed": "Could not save the subscription",
+    "js.subs_delete_confirm": (
+        "Delete this subscription? The transactions it already created stay — "
+        "to get rid of those, end the subscription on a date instead."
+    ),
+    "js.subs_icon_failed": "Could not set the icon",
+    "js.subs_end_failed": "Could not end the subscription",
+    "js.subs_backfill.one": "Creates 1 transaction retroactively ({amount}).",
+    "js.subs_backfill.other": "Creates {count} transactions retroactively ({amount}).",
+    "js.subs_backfill_none": "Creates no transaction for now.",
+    "js.subs_end_removes.one": "1 transaction will be removed ({amount}).",
+    "js.subs_end_removes.other": "{count} transactions will be removed ({amount}).",
+    "js.subs_end_removes_none": "No transaction will be removed.",
+    "js.subs_end_keep": "keep",
+    "js.subs_end_blocked": "Stays no matter what:",
+    "js.subs_blocked_settled_share": "settled split — money has changed hands",
+    "js.subs_blocked_attachment": "a receipt is attached",
     "js.share_needs_items": "Please select at least one item.",
     "js.share_needs_id": "Please enter the user ID of the other person.",
     "js.transaction": "Transaction",

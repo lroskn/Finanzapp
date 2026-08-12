@@ -26,6 +26,7 @@ MESSAGES: dict[str, str] = {
     "nav.shared": "Geteilt",
     "nav.new": "Erfassen",
     "nav.review": "Prüfen",
+    "nav.subscriptions": "Abos",
     "nav.settings": "Einstellungen",
     # ---------------------------------------------------------- Wiederkehrend
     "common.close": "Schließen",
@@ -197,6 +198,87 @@ MESSAGES: dict[str, str] = {
     "shared.none_open_link": "Buchungsliste",
     "shared.already_settled": "Bereits beglichen ({count})",
     "shared.unsettle": "doch nicht",
+    # --- Abos ------------------------------------------------------------
+    # „Abo" ist wie „Element" ein Oberflächenwort: der Code sagt weiterhin
+    # ``subscription``. Die Beispiele in Platzhaltern (Netflix) bleiben in
+    # allen Sprachen gleich — es sind Daten, keine Oberfläche.
+    "subs.title": "Abos",
+    "subs.subtitle": (
+        "Wiederkehrende Buchungen. Sie entstehen von selbst, sobald sie fällig "
+        "sind — beim nächsten Aufruf dieser Seite."
+    ),
+    "subs.monthly_total": "Fixkosten pro Monat",
+    "subs.monthly_income": "Wiederkehrende Einnahmen",
+    "subs.count.one": "1 Abo",
+    "subs.count.other": "{count} Abos",
+    "subs.add": "Abo anlegen",
+    "subs.none": "Noch kein Abo angelegt.",
+    "subs.next_due": "nächste am {date}",
+    "subs.no_next_due": "keine weitere fällig",
+    "subs.open_count.one": "1 offene Fälligkeit",
+    "subs.open_count.other": "{count} offene Fälligkeiten",
+    "subs.paused": "pausiert",
+    "subs.ended": "endet {date}",
+    "subs.shared_with": "geteilt mit {name}",
+    "subs.rhythm_week.one": "wöchentlich",
+    "subs.rhythm_week.other": "alle {count} Wochen",
+    "subs.rhythm_month.one": "monatlich",
+    "subs.rhythm_month.other": "alle {count} Monate",
+    "subs.rhythm_year.one": "jährlich",
+    "subs.rhythm_year.other": "alle {count} Jahre",
+    # --- Formular ---
+    "subs.form_new": "Neues Abo",
+    "subs.form_edit": "Abo ändern",
+    "subs.f_name": "Name",
+    "subs.f_name_hint": "z. B. Netflix",
+    "subs.f_merchant": "Händler in der Buchung",
+    "subs.f_merchant_hint": "leer = wie der Name",
+    "subs.f_amount": "Betrag",
+    "subs.f_sign_out": "Ausgabe",
+    "subs.f_sign_in": "Einnahme",
+    "subs.f_category": "Kategorie",
+    "subs.f_payment": "Zahlart",
+    "subs.f_note": "Notiz",
+    "subs.f_rhythm": "Rhythmus",
+    "subs.f_every": "alle",
+    "subs.f_unit_week": "Wochen",
+    "subs.f_unit_month": "Monate",
+    "subs.f_unit_year": "Jahre",
+    "subs.f_anchor_day": "am Tag",
+    "subs.f_anchor_day_hint": (
+        "leer = Tag des Beginns. Der 31. rutscht in kurzen Monaten auf den letzten."
+    ),
+    "subs.f_anchor_month": "im Monat",
+    "subs.f_starts_on": "Beginn",
+    "subs.f_active": "läuft",
+    "subs.f_share": "Anteil",
+    "subs.f_share_none": "nicht teilen",
+    "subs.f_share_id": "Benutzer-ID",
+    "subs.f_share_hint": "Gilt ab der nächsten Fälligkeit. Bereits erzeugte Anteile bleiben.",
+    "subs.f_icon": "Icon",
+    "subs.f_icon_domain": "Domain des Dienstes",
+    "subs.f_icon_domain_hint": (
+        "Wird einmalig beim Dienst selbst geholt und liegt danach hier. Kein "
+        "Umweg über einen Favicon-Dienst — der erführe sonst, welche Abos hier "
+        "laufen. Klappt es nicht, bleibt die Buchstabenkachel."
+    ),
+    "subs.f_icon_fetch": "holen",
+    "subs.f_icon_upload": "eigenes Bild",
+    "subs.f_icon_remove": "Icon entfernen",
+    "subs.f_icon_after_save": "Ein Icon lässt sich setzen, sobald das Abo gespeichert ist.",
+    "subs.save": "Speichern",
+    "subs.cancel": "Abbrechen",
+    "subs.edit": "ändern",
+    "subs.end": "beenden",
+    "subs.delete_title": "Abo löschen (Buchungen bleiben)",
+    # --- Rückwirkend beenden ---
+    "subs.end_title": "Abo beenden",
+    "subs.end_hint": (
+        "Letzte Fälligkeit, die noch zählt. Liegt sie in der Vergangenheit, "
+        "werden die Buchungen danach wieder entfernt."
+    ),
+    "subs.end_last": "Letzte Fälligkeit",
+    "subs.end_confirm": "Beenden",
     # -------------------------------------------------------- Teilen-Dialog
     "share.title": "Buchung teilen",
     "share.public_id_label": "Benutzer-ID der anderen Person",
@@ -408,6 +490,15 @@ MESSAGES: dict[str, str] = {
     "error.llm_unreachable": "Sprachmodell nicht erreichbar: {detail}",
     "error.alias_empty": "Bezeichnung {name} ergibt normalisiert keinen Schlüssel",
     "error.unknown_language": "Unbekannte Sprache {language}",
+    "error.subscription_not_found": "Abo nicht gefunden",
+    "error.subscription_end_before_start": "Das Ende darf nicht vor dem Beginn liegen",
+    "error.subscription_interval": "Unbekannter Rhythmus {unit}, erlaubt sind {allowed}",
+    "error.icon_domain_invalid": "{domain} sieht nicht nach einer Domain aus",
+    "error.icon_domain_blocked": "{domain} zeigt nicht ins offene Netz",
+    "error.icon_not_found": "Bei {domain} war kein brauchbares Icon zu finden",
+    "error.icon_not_an_image": "Das ist kein PNG, JPEG, GIF oder ICO",
+    "error.icon_too_large": "Bild ist größer als {limit} KB",
+    "error.icon_missing": "Zu diesem Abo gibt es kein Icon",
     # ----------------------------------------------------------- Texte in JS
     # Alles unter "js." landet über catalog_for() als JSON im Markup. Der
     # Präfix ist die Grenze: was hier nicht steht, geht auch nicht an den
@@ -438,6 +529,23 @@ MESSAGES: dict[str, str] = {
     "js.share_other_person": "die andere Person",
     "js.share_owes_you": "{who} schuldet dir dann {amount}.",
     "js.share_you_owe": "Du schuldest {who} dann {amount}.",
+    "js.subs_save_failed": "Abo konnte nicht gespeichert werden",
+    "js.subs_delete_confirm": (
+        "Abo löschen? Die bereits erzeugten Buchungen bleiben stehen — wer die "
+        "loswerden will, beendet das Abo stattdessen zu einem Datum."
+    ),
+    "js.subs_icon_failed": "Icon konnte nicht gesetzt werden",
+    "js.subs_end_failed": "Abo konnte nicht beendet werden",
+    "js.subs_backfill.one": "Legt rückwirkend 1 Buchung an ({amount}).",
+    "js.subs_backfill.other": "Legt rückwirkend {count} Buchungen an ({amount}).",
+    "js.subs_backfill_none": "Legt vorerst keine Buchung an.",
+    "js.subs_end_removes.one": "1 Buchung wird entfernt ({amount}).",
+    "js.subs_end_removes.other": "{count} Buchungen werden entfernt ({amount}).",
+    "js.subs_end_removes_none": "Es wird keine Buchung entfernt.",
+    "js.subs_end_keep": "stehenlassen",
+    "js.subs_end_blocked": "Bleibt stehen, egal was:",
+    "js.subs_blocked_settled_share": "ausgeglichener Anteil — es ist Geld geflossen",
+    "js.subs_blocked_attachment": "ein Beleg hängt daran",
     "js.share_needs_items": "Bitte mindestens ein Element auswählen.",
     "js.share_needs_id": "Bitte die Benutzer-ID der anderen Person eintragen.",
     "js.transaction": "Buchung",

@@ -1,0 +1,740 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t('subs.title') }}{% endblock %}
+
+{#- Der Rhythmus als Satz. Explizit verzweigt und **nicht** über einen
+    zusammengesetzten Schlüssel (`'subs.rhythm_' ~ unit`): tests/test_i18n.py
+    liest die Schlüssel per Regex aus dem Markup, und ein zusammengebauter
+    stünde dort als `subs.rhythm_` und damit als unbekannt. Dieselbe Bauart wie
+    die Modus-Beschriftung in geteilt.html. -#}
+{% macro rhythmus(sub) -%}
+  {%- if sub.interval_unit == "week" -%}
+    {{ t('subs.rhythm_week', count=sub.interval_count) }}
+  {%- elif sub.interval_unit == "year" -%}
+    {{ t('subs.rhythm_year', count=sub.interval_count) }}
+  {%- else -%}
+    {{ t('subs.rhythm_month', count=sub.interval_count) }}
+  {%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+  <h1>{{ t('subs.title') }}</h1>
+  <p class="sub">{{ t('subs.subtitle') }}</p>
+
+  {# ------------------------------------------------------- Fixkosten #}
+  {#  Je Währung eine Karte, nie addiert — dieselbe Regel wie auf der
+      Auswertung: eine Summe über verschiedene Währungen ist eine Zahl ohne
+      Bedeutung. Bei nur einer Währung (der Normalfall) sieht man davon
+      nichts. #}
+  {% if totals %}
+    <div class="cards">
+      {% for currency, ausgaben, einnahmen in totals %}
+        {% if ausgaben %}
+          <div class="card">
+            <div class="card-label">{{ t('subs.monthly_total') }}</div>
+            <div class="card-value neg">{{ ausgaben | cents(currency) }}</div>
+          </div>
+        {% endif %}
+        {% if einnahmen %}
+          <div class="card">
+            <div class="card-label">{{ t('subs.monthly_income') }}</div>
+            <div class="card-value pos">{{ einnahmen | cents(currency) }}</div>
+          </div>
+        {% endif %}
+      {% endfor %}
+      <div class="card">
+        <div class="card-label">{{ t('subs.title') }}</div>
+        <div class="card-value">{{ subs | length }}</div>
+        <div class="card-note">{{ t('subs.count', count=subs|length) }}</div>
+      </div>
+    </div>
+  {% endif %}
+
+  <p><button type="button" id="add" class="wide">{{ t('subs.add') }}</button></p>
+
+  {# ----------------------------------------------------------- Gitter #}
+  {% if subs %}
+    <div class="grid">
+      {% for sub in subs %}
+        <article class="abo {{ '' if running(sub) else 'ruht' }}" data-sub="{{ sub.id }}">
+          <div class="kopf">
+            {# Das geholte oder hochgeladene Icon, sonst die Buchstabenkachel.
+               Deren Farbton kommt aus dem Namen und ist über Neustarts stabil
+               (sha256, nicht hash()); Weiß auf 38 % Helligkeit trägt in beiden
+               Modi. Die Kachel ist der Normalfall, nicht der Notbehelf — sie
+               steht überall dort, wo kein Logo zu holen war. #}
+            {% if sub.icon_path %}
+              <img class="tile" src="/api/subscriptions/{{ sub.id }}/icon"
+                   alt="" width="35" height="35" loading="lazy">
+            {% else %}
+              <span class="tile" style="--h: {{ icon_hue(sub.name) }}" aria-hidden="true">
+                {{ icon_letter(sub.name) }}
+              </span>
+            {% endif %}
+            <div class="titel">
+              <strong>{{ sub.name }}</strong>
+              <span class="hint">{{ rhythmus(sub) }}</span>
+            </div>
+            <div class="betrag {{ 'neg' if sub.amount_cents < 0 else 'pos' }}">
+              {{ sub.amount_cents | cents(sub.currency) }}
+            </div>
+          </div>
+
+          {# Der Monatswert nur, wenn er etwas Neues sagt — bei einem
+             monatlichen Abo stünde sonst zweimal dieselbe Zahl. #}
+          {% if sub.interval_unit != "month" or sub.interval_count != 1 %}
+            <p class="hint mono">
+              ≈ {{ monthly(sub) | cents(sub.currency) }} / {{ t('subs.rhythm_month', count=1) }}
+            </p>
+          {% endif %}
+
+          <p class="meta">
+            {% if not sub.active %}
+              <span class="tag">{{ t('subs.paused') }}</span>
+            {% elif next_dues[sub.id] %}
+              {{ t('subs.next_due', date=next_dues[sub.id] | datum) }}
+            {% else %}
+              {{ t('subs.no_next_due') }}
+            {% endif %}
+            {% if sub.ends_on %}
+              <span class="tag">{{ t('subs.ended', date=sub.ends_on | datum) }}</span>
+            {% endif %}
+          </p>
+
+          <p class="meta">
+            {% if sub.category %}<span class="tag">{{ sub.category }}</span>{% endif %}
+            {% if sub.share_counterpart %}
+              <span class="tag">
+                {{ t('subs.shared_with', name=sub.share_counterpart.label) }}
+              </span>
+            {% endif %}
+            {# Offene Fälligkeiten stehen hier, weil der Nachhol-Lauf erst
+               *nach* dieser Antwort läuft. Beim nächsten Aufruf ist die Zahl
+               weg — sie sagt „noch nicht gebucht", nicht „fehlt für immer". #}
+            {% if open_counts.get(sub.id) %}
+              <span class="tag offen">
+                {{ t('subs.open_count', count=open_counts[sub.id]) }}
+              </span>
+            {% endif %}
+          </p>
+
+          <div class="aktionen">
+            <button type="button" class="chip" data-edit="{{ sub.id }}">
+              {{ t('subs.edit') }}
+            </button>
+            <button type="button" class="chip" data-end="{{ sub.id }}"
+                    data-name="{{ sub.name }}"
+                    data-currency="{{ sub.currency }}">{{ t('subs.end') }}</button>
+            <button type="button" class="chip danger" data-delete="{{ sub.id }}"
+                    title="{{ t('subs.delete_title') }}">×</button>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="empty">{{ t('subs.none') }}</p>
+  {% endif %}
+
+  <div id="msg" hidden></div>
+
+  {# ----------------------------------------------------- Formular #}
+  <dialog id="form-dlg" aria-labelledby="form-titel">
+    <h2 id="form-titel">{{ t('subs.form_new') }}</h2>
+    <form id="sub-form" autocomplete="off">
+      <input type="hidden" id="f-id">
+
+      <div class="row">
+        <label>
+          {{ t('subs.f_name') }}
+          <input type="text" id="f-name" required placeholder="{{ t('subs.f_name_hint') }}">
+        </label>
+        <label>
+          {{ t('subs.f_merchant') }}
+          <input type="text" id="f-merchant" placeholder="{{ t('subs.f_merchant_hint') }}">
+        </label>
+      </div>
+
+      <div class="seg" role="group" aria-label="{{ t('common.sign_group') }}">
+        <button type="button" id="f-sign-out" aria-pressed="true">
+          {{ t('subs.f_sign_out') }}
+        </button>
+        <button type="button" id="f-sign-in" aria-pressed="false">
+          {{ t('subs.f_sign_in') }}
+        </button>
+      </div>
+
+      <div class="row">
+        <label>
+          {{ t('subs.f_amount') }}
+          <input type="text" id="f-amount" inputmode="decimal" required
+                 placeholder="{{ t('example.amount') }}">
+        </label>
+        <label>
+          {{ t('subs.f_category') }}
+          {# Freitext mit datalist, wie überall: wer etwas Neues tippt, hat es
+             damit angelegt. Eine Kategorienverwaltung gibt es bewusst nicht. #}
+          <input type="text" id="f-category" list="kategorien">
+          <datalist id="kategorien">
+            {% for c in transaction_categories %}<option value="{{ c }}">{% endfor %}
+          </datalist>
+        </label>
+      </div>
+
+      <div class="row">
+        <label>
+          {{ t('subs.f_payment') }}
+          <input type="text" id="f-payment">
+        </label>
+        <label>
+          {{ t('subs.f_starts_on') }}
+          <input type="date" id="f-starts" required>
+        </label>
+      </div>
+
+      <fieldset>
+        <legend>{{ t('subs.f_rhythm') }}</legend>
+        <div class="row">
+          <label>
+            {{ t('subs.f_every') }}
+            <input type="number" id="f-count" min="1" max="365" value="1" required>
+          </label>
+          <label>
+            &nbsp;
+            <select id="f-unit">
+              <option value="month">{{ t('subs.f_unit_month') }}</option>
+              <option value="week">{{ t('subs.f_unit_week') }}</option>
+              <option value="year">{{ t('subs.f_unit_year') }}</option>
+            </select>
+          </label>
+        </div>
+        <div class="row" id="f-anchor-row">
+          <label>
+            {{ t('subs.f_anchor_day') }}
+            <input type="number" id="f-anchor-day" min="1" max="31">
+          </label>
+          <label id="f-anchor-month-label" hidden>
+            {{ t('subs.f_anchor_month') }}
+            <input type="number" id="f-anchor-month" min="1" max="12">
+          </label>
+        </div>
+        <p class="hint">{{ t('subs.f_anchor_day_hint') }}</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>{{ t('subs.f_share') }}</legend>
+        <div class="row">
+          <label>
+            {{ t('subs.f_share_id') }}
+            <input type="text" id="f-share-id" maxlength="16"
+                   placeholder="{{ t('subs.f_share_none') }}">
+            {% if recent_counterparts %}
+              <span class="chips">
+                {% for c in recent_counterparts %}
+                  <button type="button" class="chip" data-cp="{{ c.public_id }}">
+                    {{ c.label }}
+                  </button>
+                {% endfor %}
+              </span>
+            {% endif %}
+          </label>
+          <label>
+            &nbsp;
+            <select id="f-share-mode">
+              <option value="even">{{ t('shared.mode_even') }}</option>
+              <option value="full">{{ t('shared.mode_full') }}</option>
+              <option value="reverse">{{ t('shared.mode_reverse') }}</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">{{ t('subs.f_share_hint') }}</p>
+      </fieldset>
+
+      {# Icon nur beim Ändern: das Bild wird unter der Abo-ID abgelegt, und
+         die gibt es vor dem ersten Speichern noch nicht. Statt das Bild
+         zwischenzulagern und nach dem Anlegen nachzureichen — ein zweiter
+         Zustand für einen Nebenschauplatz — steht hier ein Satz. #}
+      <fieldset id="f-icon-box">
+        <legend>{{ t('subs.f_icon') }}</legend>
+
+        <div id="f-icon-new" hidden>
+          <p class="hint">{{ t('subs.f_icon_after_save') }}</p>
+        </div>
+
+        <div id="f-icon-edit">
+          <div class="icon-zeile">
+            <span id="f-icon-vorschau"></span>
+            <label style="flex:1">
+              {{ t('subs.f_icon_domain') }}
+              <input type="text" id="f-icon-domain" placeholder="netflix.com">
+            </label>
+          </div>
+          <p class="hint">{{ t('subs.f_icon_domain_hint') }}</p>
+          <div class="chips">
+            <button type="button" class="chip" id="f-icon-fetch">
+              {{ t('subs.f_icon_fetch') }}
+            </button>
+            <label class="chip" for="f-icon-file">{{ t('subs.f_icon_upload') }}</label>
+            <input type="file" id="f-icon-file" accept="image/png,image/jpeg,image/gif,image/x-icon,.ico" hidden>
+            <button type="button" class="chip danger" id="f-icon-remove">
+              {{ t('subs.f_icon_remove') }}
+            </button>
+          </div>
+        </div>
+      </fieldset>
+
+      <label>
+        {{ t('subs.f_note') }}
+        <input type="text" id="f-note">
+      </label>
+
+      <label class="inline">
+        <input type="checkbox" id="f-active" checked>
+        {{ t('subs.f_active') }}
+      </label>
+
+      <p class="hint" id="f-backfill" aria-live="polite"></p>
+      <div id="form-msg" hidden></div>
+
+      <div class="row">
+        <button type="submit">{{ t('subs.save') }}</button>
+        <button type="button" class="ghost" data-close>{{ t('subs.cancel') }}</button>
+      </div>
+    </form>
+  </dialog>
+
+  {# ------------------------------------------------------- Beenden #}
+  <dialog id="end-dlg" aria-labelledby="end-titel">
+    <h2 id="end-titel">{{ t('subs.end_title') }}</h2>
+    <p class="sub" id="end-name"></p>
+    <form id="end-form" autocomplete="off">
+      <input type="hidden" id="e-id">
+      <label>
+        {{ t('subs.end_last') }}
+        <input type="date" id="e-date" required>
+      </label>
+      <p class="hint">{{ t('subs.end_hint') }}</p>
+
+      <div id="e-plan" aria-live="polite"></div>
+      <div id="end-msg" hidden></div>
+
+      <div class="row">
+        <button type="submit" class="danger-btn">{{ t('subs.end_confirm') }}</button>
+        <button type="button" class="ghost" data-close>{{ t('subs.cancel') }}</button>
+      </div>
+    </form>
+  </dialog>
+
+  <style>
+    .cards { display: flex; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+    .card { border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem;
+            min-width: 11rem; flex: 1; }
+    .card-label { font-size: .78rem; color: var(--muted); text-transform: uppercase;
+                  letter-spacing: .04em; }
+    .card-value { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums;
+                  margin: .2rem 0; }
+    .card-note { font-size: .8rem; color: var(--muted); }
+
+    /* auto-fill statt auto-fit: bei einem einzelnen Abo soll die Karte ihre
+       Breite behalten und nicht über die ganze Zeile laufen. */
+    .grid { display: grid; gap: .75rem; margin-top: 1rem;
+            grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+    .abo { border: 1px solid var(--line); border-radius: 10px; padding: .85rem .9rem;
+           background: var(--bg); display: flex; flex-direction: column; gap: .35rem; }
+    .abo.ruht { opacity: .58; }
+    .kopf { display: flex; align-items: center; gap: .6rem; }
+    .tile { flex: none; width: 2.2rem; height: 2.2rem; border-radius: 8px;
+            display: grid; place-items: center; font-weight: 600; font-size: 1rem;
+            color: #fff; background: hsl(var(--h) 45% 38%); }
+    /* Geholte Favicons sind quadratisch, aber unterschiedlich groß und oft mit
+       eigenem Rand. `contain` statt `cover`, damit nichts abgeschnitten wird,
+       und ein neutraler Grund statt der Namensfarbe. */
+    img.tile { object-fit: contain; background: var(--page); padding: 2px; }
+    .icon-zeile { display: flex; align-items: flex-end; gap: .6rem; }
+    .icon-zeile .tile { margin-bottom: .55rem; }
+    label.chip { display: inline-block; margin: 0; text-transform: none;
+                 letter-spacing: normal; }
+    .titel { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+    .titel strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .betrag { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+    .abo .meta { margin: 0; font-size: .8rem; color: var(--muted);
+                 display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+    .abo .mono { margin: 0; font-variant-numeric: tabular-nums; }
+    .tag.offen { border-color: var(--pos); color: var(--pos); }
+    .aktionen { display: flex; gap: .3rem; margin-top: .35rem; }
+    .chip.danger:hover { color: var(--neg); border-color: var(--neg); }
+    button.wide { width: auto; }
+    button.ghost { background: none; color: var(--muted); border: 1px solid var(--line); }
+    button.danger-btn { background: var(--neg); }
+    label.inline { display: flex; align-items: center; gap: .4rem; }
+    label.inline input { width: auto; margin: 0; }
+    #e-plan { margin: .75rem 0; font-size: .875rem; }
+    #e-plan ul { margin: .4rem 0 0; padding-left: 1.1rem; }
+    #e-plan li { margin-bottom: .2rem; }
+    #e-plan .blocked { color: var(--muted); }
+  </style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  "use strict";
+  const A = window.App;
+  const T = window.I18N.t;
+  const $ = (id) => document.getElementById(id);
+
+  const formDlg = $("form-dlg");
+  const endDlg = $("end-dlg");
+
+  /* Nach jeder Änderung neu laden statt die Karte im DOM umzubauen: die
+     Fixkosten oben hängen an denselben Daten, und zwei Stellen von Hand
+     konsistent zu halten läuft irgendwann auseinander. Dieselbe Entscheidung
+     wie auf /geteilt. */
+  const reload = () => location.reload();
+
+  /* ---------- Formular ------------------------------------------------- */
+
+  let negativ = true;
+  function setSign(neg) {
+    negativ = neg;
+    $("f-sign-out").setAttribute("aria-pressed", String(neg));
+    $("f-sign-in").setAttribute("aria-pressed", String(!neg));
+  }
+  $("f-sign-out").addEventListener("click", () => { setSign(true); backfill(); });
+  $("f-sign-in").addEventListener("click", () => { setSign(false); backfill(); });
+
+  /* Der Ankermonat ist nur bei Jahresrhythmus eine sinnvolle Frage. */
+  function syncUnit() {
+    $("f-anchor-month-label").hidden = $("f-unit").value !== "year";
+  }
+  $("f-unit").addEventListener("change", () => { syncUnit(); backfill(); });
+
+  function leer(id) {
+    const v = $(id).value.trim();
+    return v === "" ? null : v;
+  }
+
+  function zahl(id) {
+    const v = leer(id);
+    return v === null ? null : Number(v);
+  }
+
+  /* Baut den Request-Body. Wirft, wenn der Betrag unlesbar ist — der Aufrufer
+     entscheidet, ob das eine Meldung wert ist (beim Speichern ja, bei der
+     Vorschau nein). */
+  function payload() {
+    const cents = A.eurosToCents($("f-amount").value);
+    if (cents === 0) throw new Error(T("amount_zero"));
+
+    const shareId = leer("f-share-id");
+    return {
+      name: $("f-name").value.trim(),
+      merchant: leer("f-merchant"),
+      category: leer("f-category"),
+      payment_method: leer("f-payment"),
+      note: leer("f-note"),
+      amount_cents: negativ ? -cents : cents,
+      currency: "EUR",
+      interval_unit: $("f-unit").value,
+      interval_count: Number($("f-count").value || 1),
+      anchor_day: zahl("f-anchor-day"),
+      anchor_month: $("f-unit").value === "year" ? zahl("f-anchor-month") : null,
+      starts_on: $("f-starts").value,
+      ends_on: null,
+      active: $("f-active").checked,
+      share_counterpart_public_id: shareId,
+      share_mode: shareId ? $("f-share-mode").value : null,
+    };
+  }
+
+  /* Wie viele Buchungen dieses Abo rückwirkend anlegen würde. Der ganze Grund,
+     warum der Nachhol-Lauf ungefragt buchen darf: die Zahl steht vor dem
+     Speichern da. */
+  let backfillTimer = null;
+  function backfill() {
+    clearTimeout(backfillTimer);
+    backfillTimer = setTimeout(async () => {
+      const box = $("f-backfill");
+      let body;
+      try {
+        body = payload();
+      } catch {
+        box.textContent = "";
+        return;
+      }
+      if (!body.name || !body.starts_on) { box.textContent = ""; return; }
+
+      const res = await A.api("/api/subscriptions/preview", {
+        method: "POST", json: body,
+      });
+      if (!res.ok) { box.textContent = ""; return; }
+
+      const data = await res.json();
+      box.textContent = data.count === 0
+        ? T("subs_backfill_none")
+        : T("subs_backfill", { count: data.count,
+                               amount: A.formatCents(data.total_cents, "EUR") });
+    }, 300);
+  }
+  for (const id of ["f-amount", "f-starts", "f-count", "f-anchor-day",
+                    "f-anchor-month", "f-name"]) {
+    $(id).addEventListener("input", backfill);
+  }
+
+  function openForm(sub) {
+    $("f-id").value = sub ? sub.id : "";
+    $("form-titel").textContent = T(sub ? "subs_form_edit" : "subs_form_new");
+    $("f-name").value = sub ? sub.name : "";
+    $("f-merchant").value = sub && sub.merchant ? sub.merchant : "";
+    $("f-category").value = sub && sub.category ? sub.category : "";
+    $("f-payment").value = sub && sub.payment_method ? sub.payment_method : "";
+    $("f-note").value = sub && sub.note ? sub.note : "";
+    $("f-count").value = sub ? sub.interval_count : 1;
+    $("f-unit").value = sub ? sub.interval_unit : "month";
+    $("f-anchor-day").value = sub && sub.anchor_day ? sub.anchor_day : "";
+    $("f-anchor-month").value = sub && sub.anchor_month ? sub.anchor_month : "";
+    $("f-starts").value = sub ? sub.starts_on : new Date().toISOString().slice(0, 10);
+    $("f-active").checked = sub ? sub.active : true;
+    $("f-share-id").value = sub && sub.share_counterpart
+      ? sub.share_counterpart.public_id : "";
+    $("f-share-mode").value = sub && sub.share_mode ? sub.share_mode : "even";
+
+    setSign(sub ? sub.amount_cents < 0 : true);
+    $("f-amount").value = sub ? A.centsToInput(Math.abs(sub.amount_cents)) : "";
+
+    $("form-msg").hidden = true;
+    $("f-backfill").textContent = "";
+    syncIcon(sub);
+    syncUnit();
+    formDlg.showModal();
+    if (!sub) backfill();
+  }
+
+  /* ---------- Icon ------------------------------------------------------ */
+
+  function syncIcon(sub) {
+    $("f-icon-new").hidden = !!sub;
+    $("f-icon-edit").hidden = !sub;
+    if (!sub) return;
+
+    /* icon_source hält fest, woher das Bild kam. Bei "upload" steht dort keine
+       Domain, das Feld bleibt dann leer statt "upload" anzuzeigen. */
+    $("f-icon-domain").value =
+      sub.icon_source && sub.icon_source !== "upload" ? sub.icon_source : "";
+    zeigeVorschau(sub.id, !!sub.icon_path);
+  }
+
+  function zeigeVorschau(id, vorhanden) {
+    const box = $("f-icon-vorschau");
+    box.replaceChildren();
+    if (!vorhanden) return;
+    const img = document.createElement("img");
+    img.className = "tile";
+    img.alt = "";
+    /* Cache-Buster: die Auslieferung setzt max-age=86400, sonst zeigte die
+       Vorschau nach dem Austauschen weiter das alte Bild. */
+    img.src = `/api/subscriptions/${id}/icon?v=${Date.now()}`;
+    box.append(img);
+  }
+
+  async function iconAktion(url, opts) {
+    const id = $("f-id").value;
+    if (!id) return;
+    const res = await A.api(url.replace("{id}", id), opts);
+    if (!res.ok) {
+      return A.show($("form-msg"),
+                    `${T("subs_icon_failed")}: ${await A.describeError(res)}`, false);
+    }
+    const sub = await res.json();
+    zeigeVorschau(id, !!sub.icon_path);
+    $("form-msg").hidden = true;
+  }
+
+  $("f-icon-fetch").addEventListener("click", () => {
+    const domain = $("f-icon-domain").value.trim();
+    if (!domain) return;
+    iconAktion("/api/subscriptions/{id}/icon/fetch",
+               { method: "POST", json: { domain } });
+  });
+
+  $("f-icon-file").addEventListener("change", (ev) => {
+    const datei = ev.target.files[0];
+    if (!datei) return;
+    const daten = new FormData();
+    daten.append("file", datei);
+    /* Kein json:-Feld — den multipart-Boundary setzt der Browser selbst, und
+       ein von Hand gesetzter Content-Type machte den Body unlesbar. */
+    iconAktion("/api/subscriptions/{id}/icon", { method: "POST", body: daten });
+    ev.target.value = "";
+  });
+
+  $("f-icon-remove").addEventListener("click", () => {
+    iconAktion("/api/subscriptions/{id}/icon", { method: "DELETE" });
+  });
+
+  $("add").addEventListener("click", () => openForm(null));
+
+  $("sub-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const msg = $("form-msg");
+
+    let body;
+    try {
+      body = payload();
+    } catch (err) {
+      return A.show(msg, err.message, false);
+    }
+
+    const id = $("f-id").value;
+    /* Beim Ändern trägt das Formular kein ends_on — sonst nähme ein Speichern
+       einem beendeten Abo still sein Enddatum weg. Beendet wird im eigenen
+       Fenster, wo die Folgen sichtbar sind. */
+    if (id) {
+      const bestehend = await (await A.api(`/api/subscriptions/${id}`)).json();
+      body.ends_on = bestehend.ends_on;
+    }
+
+    const res = await A.api(id ? `/api/subscriptions/${id}` : "/api/subscriptions", {
+      method: id ? "PUT" : "POST",
+      json: body,
+    });
+    if (!res.ok) {
+      return A.show(msg, `${T("subs_save_failed")}: ${await A.describeError(res)}`, false);
+    }
+    reload();
+  });
+
+  /* ---------- Beenden --------------------------------------------------- */
+
+  function planZeigen(plan, currency) {
+    const box = $("e-plan");
+    box.replaceChildren();
+
+    const kopf = document.createElement("p");
+    kopf.textContent = plan.removable.length === 0
+      ? T("subs_end_removes_none")
+      : T("subs_end_removes", { count: plan.removable.length,
+                                amount: A.formatCents(plan.removable_cents, currency) });
+    box.append(kopf);
+
+    if (plan.removable.length) {
+      const liste = document.createElement("ul");
+      for (const item of plan.removable) {
+        const li = document.createElement("li");
+        const label = document.createElement("label");
+        label.className = "inline";
+        const box2 = document.createElement("input");
+        box2.type = "checkbox";
+        box2.dataset.keep = item.transaction_id;
+        label.append(box2, document.createTextNode(
+          ` ${item.due_on} · ${A.formatCents(item.amount_cents, currency)} — ${T("subs_end_keep")}`
+        ));
+        li.append(label);
+        liste.append(li);
+      }
+      box.append(liste);
+    }
+
+    if (plan.blocked.length) {
+      const titel = document.createElement("p");
+      titel.className = "blocked";
+      titel.textContent = T("subs_end_blocked");
+      const liste = document.createElement("ul");
+      liste.className = "blocked";
+      for (const item of plan.blocked) {
+        const li = document.createElement("li");
+        li.textContent =
+          `${item.due_on} · ${A.formatCents(item.amount_cents, currency)} — ` +
+          T(`subs_blocked_${item.blocked_reason}`);
+        liste.append(li);
+      }
+      box.append(titel, liste);
+    }
+  }
+
+  let endCurrency = "EUR";
+
+  async function planHolen() {
+    const id = $("e-id").value;
+    const datum = $("e-date").value;
+    if (!id || !datum) return;
+
+    const res = await A.api(`/api/subscriptions/${id}/end/preview`, {
+      method: "POST", json: { ends_on: datum },
+    });
+    if (!res.ok) { $("e-plan").replaceChildren(); return; }
+    planZeigen(await res.json(), endCurrency);
+  }
+  $("e-date").addEventListener("change", planHolen);
+
+  $("end-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const keep = [...$("e-plan").querySelectorAll("[data-keep]")]
+      .filter((el) => el.checked)
+      .map((el) => el.dataset.keep);
+
+    const res = await A.api(`/api/subscriptions/${$("e-id").value}/end`, {
+      method: "POST",
+      json: { ends_on: $("e-date").value, keep_transaction_ids: keep },
+    });
+    if (!res.ok) {
+      return A.show($("end-msg"),
+                    `${T("subs_end_failed")}: ${await A.describeError(res)}`, false);
+    }
+    reload();
+  });
+
+  /* ---------- Karten ---------------------------------------------------- */
+
+  document.addEventListener("click", async (event) => {
+    const cp = event.target.closest("[data-cp]");
+    if (cp) {
+      $("f-share-id").value = cp.dataset.cp;
+      return;
+    }
+
+    const schliessen = event.target.closest("[data-close]");
+    if (schliessen) {
+      schliessen.closest("dialog").close();
+      return;
+    }
+
+    const el = event.target.closest("[data-edit], [data-end], [data-delete]");
+    if (!el) return;
+
+    if (el.dataset.edit) {
+      /* Zum Bearbeiten werden die **rohen** Werte gebraucht, nicht die
+         formatierte Anzeige — deshalb hier ein Abruf über die API statt eines
+         server-gerenderten <template> wie in der Buchungsliste. Ein Formular
+         ist kein Lesepfad für Zahlen, sondern für Eingabewerte. */
+      const res = await A.api(`/api/subscriptions/${el.dataset.edit}`);
+      if (!res.ok) {
+        return A.show($("msg"), await A.describeError(res), false);
+      }
+      openForm(await res.json());
+
+    } else if (el.dataset.end) {
+      $("e-id").value = el.dataset.end;
+      $("end-name").textContent = el.dataset.name;
+      endCurrency = el.dataset.currency || "EUR";
+      $("e-date").value = "";
+      $("e-plan").replaceChildren();
+      $("end-msg").hidden = true;
+      endDlg.showModal();
+
+    } else if (el.dataset.delete) {
+      if (!confirm(T("subs_delete_confirm"))) return;
+      const res = await A.api(`/api/subscriptions/${el.dataset.delete}`,
+                              { method: "DELETE" });
+      if (!res.ok) {
+        return A.show($("msg"), `${T("delete_failed")}: ${await A.describeError(res)}`, false);
+      }
+      reload();
+    }
+  });
+
+  for (const dlg of [formDlg, endDlg]) {
+    dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
+  }
+})();
+</script>
+{% endblock %}

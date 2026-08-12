@@ -18,7 +18,15 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
@@ -35,6 +43,7 @@ from app.services import receipts as receipt_service
 from app.services import reporting as reporting_service
 from app.services import sessions as session_service
 from app.services import shares as share_service
+from app.services import subscriptions as subscription_service
 
 log = logging.getLogger(__name__)
 
@@ -115,13 +124,24 @@ class LoginRedirect(Exception):
         super().__init__(next_url)
 
 
-async def require_session(request: Request, session: SessionDep) -> User:
+async def require_session(
+    request: Request, session: SessionDep, background_tasks: BackgroundTasks
+) -> User:
     """Der angemeldete Benutzer einer HTML-Seite.
 
     Bewusst **nur** das Cookie, kein Bearer-Token: die HTML-Seiten sind für
     Browser da. Ein Token im Query-String oder Header brächte hier nichts und
     lüde nur dazu ein, ihn in eine URL zu schreiben, wo er im Verlauf und in
     Logs landet.
+
+    Hier hängt außerdem der **Nachhol-Lauf der Abos**. Es gibt in dieser App
+    keinen Scheduler, und es braucht auch keinen: die Fälligkeiten sind
+    abgeleitet und ihre Schlüssel eindeutig, also holt der nächste Seitenaufruf
+    nach, was liegengeblieben ist — auch nach drei Tagen ohne Strom, korrekt
+    datiert. Der Lauf steht an der Dependency und nicht in den einzelnen
+    Handlern, damit eine neue Seite ihn nicht vergessen kann; er läuft als
+    BackgroundTask **nach** der Antwort, wie die Beleg-Retention, und
+    verzögert damit keine Seite.
     """
     user = await session_service.resolve(
         session, request.cookies.get(session_service.COOKIE_NAME)
@@ -131,6 +151,8 @@ async def require_session(request: Request, session: SessionDep) -> User:
         if request.url.query:
             target = f"{target}?{request.url.query}"
         raise LoginRedirect(target)
+
+    background_tasks.add_task(subscription_service.catch_up_task, user.id)
     return user
 
 
@@ -423,6 +445,48 @@ async def einstellungen_inhalt(
         request=request,
         name="_einstellungen.html",
         context=await _einstellungen_context(request, session, user, heading="h2"),
+    )
+
+
+@router.get(
+    "/abos",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    summary="Abos verwalten",
+)
+async def abos(request: Request, session: SessionDep, user: CurrentWebUser) -> HTMLResponse:
+    """Das Gitter der Abos, serverseitig gerendert.
+
+    Kein zweiter Lesepfad: die Seite bekommt die Abos als Objekte und
+    formatiert Geld und Datum über die Filter, wie überall. Geschrieben wird
+    ausschließlich über ``/api/subscriptions`` — die HTML-Seiten bleiben
+    Clients der eigenen API.
+
+    Der Nachhol-Lauf hängt an ``require_session`` und ist beim Rendern dieser
+    Seite noch **nicht** gelaufen (er ist ein BackgroundTask nach der Antwort).
+    Deshalb steht an einem Abo mit offenen Fälligkeiten hier eine Zahl, die
+    beim nächsten Aufruf verschwunden ist — genau die richtige Auskunft: sie
+    sagt „das ist noch nicht gebucht", nicht „das fehlt für immer".
+    """
+    subs = await subscription_service.list_for_user(session, user.id)
+    return templates.TemplateResponse(
+        request=request,
+        name="abos.html",
+        context=_context(
+            request,
+            user,
+            "abos",
+            subs=subs,
+            open_counts=await subscription_service.open_counts(session, user.id, subs),
+            next_dues={s.id: subscription_service.next_due_for(s) for s in subs},
+            monthly=subscription_service.monthly_cents,
+            running=subscription_service.is_running,
+            icon_letter=subscription_service.icon_letter,
+            icon_hue=subscription_service.icon_hue,
+            totals=subscription_service.monthly_totals(subs),
+            transaction_categories=await category_service.transaction_categories(session),
+            recent_counterparts=await share_service.recent_counterparts(session, user.id),
+        ),
     )
 
 

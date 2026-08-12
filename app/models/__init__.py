@@ -9,6 +9,7 @@ from app.models.attachment import Attachment
 from app.models.line_item import LineItem
 from app.models.product_alias import ProductAlias
 from app.models.share import ExpenseShare, ExpenseShareItem
+from app.models.subscription import Subscription
 from app.models.transaction import Transaction
 from app.models.user import User, UserSession
 
@@ -19,6 +20,7 @@ __all__ = [
     "ExpenseShareItem",
     "LineItem",
     "ProductAlias",
+    "Subscription",
     "Transaction",
     "User",
     "UserSession",

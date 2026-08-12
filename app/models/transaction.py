@@ -31,6 +31,12 @@ SOURCE_MANUAL = "manual"
 # Aus einem Belegbild entstanden. external_id ist dort der sha256 des Bildes,
 # damit derselbe Beleg nie zwei Buchungen erzeugt.
 SOURCE_RECEIPT = "receipt"
+# Von einem Abo erzeugt. external_id ist '<abo_id>:<fälligkeitsdatum>', womit
+# die Dedup-Klammer darüber jede doppelte Fälligkeit abfängt — der Nachhol-Lauf
+# darf beliebig oft starten. Es gibt bewusst **keine** Spalte
+# ``subscription_id``: die Herkunft steht im ``source``-Muster, und eine neue
+# Quelle soll das Schema von ``transactions`` nicht anfassen.
+SOURCE_SUBSCRIPTION = "subscription"
 
 STATUS_CONFIRMED = "confirmed"
 STATUS_PENDING = "pending"

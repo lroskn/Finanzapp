@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     def receipts_dir(self) -> Path:
         return self.data_dir / "receipts"
 
+    @property
+    def subscription_icons_dir(self) -> Path:
+        return self.data_dir / "subscriptions"
+
 
 @lru_cache
 def get_settings() -> Settings:

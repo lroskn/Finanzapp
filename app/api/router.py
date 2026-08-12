@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from app.api import aliases, auth, expenses, me, receipts, shares
+from app.api import aliases, auth, expenses, me, receipts, shares, subscriptions
 from app.api.deps import current_user
 
 api_router = APIRouter(prefix="/api")
@@ -24,5 +24,6 @@ _protected.include_router(receipts.router)
 _protected.include_router(aliases.router)
 _protected.include_router(me.router)
 _protected.include_router(shares.router)
+_protected.include_router(subscriptions.router)
 
 api_router.include_router(_protected)
