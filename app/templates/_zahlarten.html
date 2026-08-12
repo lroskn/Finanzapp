@@ -1,0 +1,23 @@
+{#- Die Zahlarten für ein <select>, an einem Ort.
+
+    Eingebunden von /neu (erfassen.html) und /abos (abos.html). Zwei Kopien
+    derselben Liste wären der klassische Driftfall — dieselbe Begründung wie
+    bei _nav.html: eine neue Zahlart landet sonst in der einen Liste und fehlt
+    in der anderen, und es fällt erst auf, wenn jemand sie im Formular sucht.
+
+    **Die Prüfseite bindet das bewusst nicht ein.** Ihre Liste ist kürzer (ohne
+    „Überweisung"), und das steht so seit dem Commit, in dem beide entstanden
+    sind — bei einer Überweisung gibt es selten einen Bon zum Prüfen. Der
+    Unterschied ist damit eine Aussage über die Seite und keine vergessene
+    Zeile; wer ihn einebnet, sollte das bewusst tun.
+
+    Die Werte selbst bleiben unübersetzt: sie landen als Freitext in
+    transactions.payment_method und sind damit **Daten**, keine Beschriftung.
+    Übersetzt entstünden für dieselbe Karte je nach Sprache zwei Werte, und die
+    Buchungsliste zeigte zwei Spalten für dieselbe Sache. -#}
+<option value="girocard">girocard</option>
+<option value="Bargeld">Bargeld</option>
+<option value="Kreditkarte">Kreditkarte</option>
+<option value="PayPal">PayPal</option>
+<option value="Überweisung">Überweisung</option>
+<option value="Lastschrift">Lastschrift</option>

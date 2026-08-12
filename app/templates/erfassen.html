@@ -30,17 +30,10 @@
       <div class="row">
         <label>
           {{ t('common.payment_method') }}
-          {# Die Zahlarten stehen als Werte in transactions.payment_method und
-             sind damit Daten, keine Beschriftung: übersetzt entstünden für
-             dieselbe Karte zwei Werte, und die Buchungsliste zeigte je nach
-             Sprache eine andere Spalte. Sie bleiben deshalb wie eingetragen. #}
+          {# Die Liste steht in _zahlarten.html, weil /abos dieselbe braucht.
+             Die Werte bleiben unübersetzt — Begründung dort. #}
           <select id="payment_method" required>
-            <option value="girocard">girocard</option>
-            <option value="Bargeld">Bargeld</option>
-            <option value="Kreditkarte">Kreditkarte</option>
-            <option value="PayPal">PayPal</option>
-            <option value="Überweisung">Überweisung</option>
-            <option value="Lastschrift">Lastschrift</option>
+            {% include "_zahlarten.html" %}
           </select>
         </label>
         <label>

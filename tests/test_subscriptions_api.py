@@ -515,6 +515,28 @@ class TestSeite:
         assert "offene Fälligkeit" in (await web_client.get("/abos")).text
         assert "offene Fälligkeit" not in (await web_client.get("/abos")).text
 
+    async def test_zahlarten_sind_dieselben_wie_beim_erfassen(self, web_client) -> None:
+        """Beide Formulare binden ``_zahlarten.html`` ein — hier steht, warum.
+
+        Eine zweite Kopie der Liste fällt niemandem auf: sie sieht auf jeder
+        Seite für sich richtig aus, und dass eine Zahlart nur in einem der
+        beiden Formulare steht, merkt man erst, wenn man sie dort sucht.
+        """
+        import re
+
+        def zahlarten(html: str, select_id: str) -> list[str]:
+            block = re.search(
+                rf'<select id="{select_id}"[^>]*>(.*?)</select>', html, re.S
+            )
+            assert block, f"kein <select id={select_id}> gefunden"
+            return re.findall(r'<option value="([^"]+)"', block.group(1))
+
+        abos = zahlarten((await web_client.get("/abos")).text, "f-payment")
+        neu = zahlarten((await web_client.get("/neu")).text, "payment_method")
+
+        assert abos == neu
+        assert "Lastschrift" in abos, "das ist die Zahlart, die ein Abo meistens hat"
+
     async def test_leere_seite_sagt_es(self, web_client) -> None:
         body = (await web_client.get("/abos")).text
         assert "Noch kein Abo angelegt" in body

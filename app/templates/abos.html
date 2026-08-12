@@ -183,7 +183,11 @@
       <div class="row">
         <label>
           {{ t('subs.f_payment') }}
-          <input type="text" id="f-payment">
+          {# Dieselbe Liste wie auf /neu, aus _zahlarten.html — eine zweite
+             Kopie liefe auseinander, sobald jemand eine Zahlart ergänzt. #}
+          <select id="f-payment" required>
+            {% include "_zahlarten.html" %}
+          </select>
         </label>
         <label>
           {{ t('subs.f_starts_on') }}
@@ -413,6 +417,30 @@
     return v === "" ? null : v;
   }
 
+  /* Ein <select> auf einen gespeicherten Wert setzen, ohne ihn zu verlieren.
+
+     Steht der Wert nicht in der Liste — etwa "kreditkarte" aus einer alten
+     Handeingabe, während die Liste "Kreditkarte" führt —, liefe ein
+     schlichtes `.value = …` ins Leere: der Browser lässt die Auswahl dann auf
+     "" stehen, und das nächste Speichern schriebe die Zahlart still weg.
+     Ein unbekannter Wert kommt deshalb als eigene Option dazu. */
+  function setzeAuswahl(select, wert) {
+    for (const alt of select.querySelectorAll("option[data-fremd]")) alt.remove();
+    if (!wert) {
+      select.selectedIndex = 0;
+      return;
+    }
+    select.value = wert;
+    if (select.value !== wert) {
+      const option = document.createElement("option");
+      option.value = wert;
+      option.textContent = wert;
+      option.dataset.fremd = "1";
+      select.prepend(option);
+      select.value = wert;
+    }
+  }
+
   function zahl(id) {
     const v = leer(id);
     return v === null ? null : Number(v);
@@ -486,7 +514,7 @@
     $("f-name").value = sub ? sub.name : "";
     $("f-merchant").value = sub && sub.merchant ? sub.merchant : "";
     $("f-category").value = sub && sub.category ? sub.category : "";
-    $("f-payment").value = sub && sub.payment_method ? sub.payment_method : "";
+    setzeAuswahl($("f-payment"), sub && sub.payment_method);
     $("f-note").value = sub && sub.note ? sub.note : "";
     $("f-count").value = sub ? sub.interval_count : 1;
     $("f-unit").value = sub ? sub.interval_unit : "month";
