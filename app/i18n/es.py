@@ -365,6 +365,16 @@ MESSAGES: dict[str, str] = {
         "agrupa."
     ),
     "settings.timezone_submit": "Aplicar la zona horaria",
+    "settings.theme": "Color",
+    "settings.theme_hint": (
+        "Cuatro mundos de color. Si vale la versión clara o la oscura lo sigue "
+        "decidiendo tu sistema operativo — el color elige el tono, no el brillo."
+    ),
+    "settings.theme_submit": "Aplicar el color",
+    "theme.nachtblau": "Azul noche",
+    "theme.graphit": "Grafito",
+    "theme.moos": "Musgo",
+    "theme.pflaume": "Ciruela",
     "settings.devices": "Dispositivos con sesión",
     "settings.device": "Dispositivo",
     "settings.last_seen": "Visto por última vez",
@@ -534,6 +544,7 @@ MESSAGES: dict[str, str] = {
     "error.alias_empty": "El nombre {name} se normaliza a una clave vacía",
     "error.unknown_language": "Idioma desconocido {language}",
     "error.unknown_timezone": "Zona horaria desconocida {timezone}",
+    "error.unknown_theme": "Color desconocido {theme}",
     "error.subscription_not_found": "Suscripción no encontrada",
     "error.subscription_end_before_start": "El fin no puede ser anterior al inicio",
     "error.subscription_interval": "Ritmo desconocido {unit}, se permiten {allowed}",

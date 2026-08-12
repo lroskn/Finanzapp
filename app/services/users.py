@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import i18n
 from app.db.base import utcnow
 from app.models.user import UNUSABLE_PASSWORD, User
-from app.services import timezones
+from app.services import themes, timezones
 
 log = logging.getLogger(__name__)
 
@@ -307,6 +307,23 @@ async def set_timezone(session: AsyncSession, user: User, name: str) -> str:
     await session.refresh(user)
     log.info("Zeitzone für %s auf %s gestellt", user.handle, name)
     return user.timezone
+
+
+async def set_theme(session: AsyncSession, user: User, name: str) -> str:
+    """Stellt das Farbthema dieses Kontos um.
+
+    Hart geprüft wie Sprache und Zeitzone — eine Auswahl, die stumm etwas
+    anderes speichert, als sie anzeigt, ist schlimmer als eine Fehlermeldung.
+    Hell oder dunkel entscheidet weiter das Betriebssystem; hier geht es nur um
+    den Farbton.
+    """
+    if name not in themes.THEMES:
+        raise ValueError(i18n.t("error.unknown_theme", user.language, theme=name))
+
+    user.theme = name
+    await session.commit()
+    await session.refresh(user)
+    return user.theme
 
 
 async def rotate_token(session: AsyncSession, user: User) -> str:

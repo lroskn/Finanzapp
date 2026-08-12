@@ -1588,6 +1588,10 @@ mehr bedeuten.
 Fünf farbige Segmente, alles Weitere wird zu „Sonstiges" gebündelt. Ab etwa
 sieben Farbklassen verschwimmen benachbarte, und zwanzig Segmente sind Konfetti.
 
+Seit August 2026 gibt es die Rampe in **vier Farbtönen** — siehe „Themes". An
+der Begründung ändert das nichts: es bleibt eine Ordinal-Rampe in *einem* Ton,
+nur eben in dem, den das Konto eingestellt hat.
+
 Die Prozentanteile summieren sich auf **exakt 100,0 %** — der letzte trägt die
 Rundungsdifferenz. Steht unter einer Legende erst einmal „99,7 %", glaubt
 niemand mehr der Tabelle.
@@ -1659,6 +1663,59 @@ gesuchte Zeitpunkt bestimmt den Offset, mit dem man ihn ausrechnet.
 Anmeldeseite gibt es noch kein Konto, dort steht `tz: null` und `Intl` nimmt
 die des Browsers. Dieselbe Ausnahme wie bei `Accept-Language`, und aus
 demselben Grund.
+
+## Themes
+
+Vier Farbwelten: **Nachtblau** (das bisherige Aussehen), **Graphit**, **Moos**
+und **Pflaume**. `users.theme` (Migration 0012), umgestellt im
+Einstellungsfenster über `POST /api/me/theme`. Die Schlüssel stehen in
+`app/services/themes.py`, die Paletten als CSS in `base.html` — Farbe gehört
+ins Stylesheet, nicht in eine Python-Konstante.
+
+**Das Thema wählt den Farbton, nicht die Helligkeit.** Ob die helle oder die
+dunkle Fassung greift, entscheidet weiterhin `prefers-color-scheme`. Zwei
+getrennte Einstellungen wären zwei Fragen für eine Entscheidung, und eine App,
+die die Systemeinstellung übergeht, steht nachts als Leuchtkasten da.
+
+`data-theme` sitzt am `<html>` und nicht am `<body>`: die Variablen müssen auf
+`:root` gelten, bevor der Seitengrund gezeichnet wird. **Nachtblau trägt kein
+Attribut** — es ist die Fassung auf blankem `:root` und greift damit auch, wenn
+der Wert fehlt oder unbekannt ist. Ein eigener Block dafür sagte dasselbe ein
+zweites Mal.
+
+### Die Rampen sind gedreht, nicht erfunden
+
+Die Ringrampe von Nachtblau ist gegen echte Flächen gemessen (siehe „Warum der
+Ring einfarbig verläuft"). Die drei neuen übernehmen deren **Helligkeitsfolge
+exakt** und ändern nur Farbton und Sättigung. Abhebung gegen die Fläche,
+Schrittabstand und Monotonie sind damit strukturell dieselben und mussten nicht
+neu erraten werden.
+
+Das ist keine Bequemlichkeit, sondern die einzige Art, das hier billig richtig
+zu bekommen: eine frei gewählte Rampe fällt in genau einem der beiden Modi
+durch, und das merkt man beim Hinsehen nicht. Grün und Violett sind zusätzlich
+gedämpft — bei gleicher Luminanz wirken sie greller als Blau.
+
+`tools/themes/` hält das Verfahren lauffähig: `rampe.py` dreht eine Rampe auf
+einen neuen Farbton, `palette.py` misst gegen Nachtblau. Wer eine fünfte Welt
+ergänzt, geht denselben Weg. `tests/test_themes.py` prüft danach jede Palette
+auf Vollständigkeit, Monotonie, Textkontrast und die Kennzahlen der Referenz.
+
+Zwei Dinge, die dabei **nicht** mitwandern:
+
+- **`--neg` und `--pos` bleiben in allen Themes dieselben.** Sie sind
+  Signalfarben und keine Dekoration; ein Minusbetrag in Moosgrün wäre der
+  Punkt, an dem Rot und Grün ihre Bedeutung verlieren.
+- **`--ring-rest` bleibt neutral.** „Sonstiges" ist keine Kategorie, und ein
+  Grauton behauptet auch keine. Genau deshalb hat Graphit eine Rampe in
+  **Bronze** statt in Grau — grau wäre sie von „Sonstiges" nicht zu
+  unterscheiden.
+
+Die Vorschautupfer in der Auswahl sind die einzige Wiederholung: die Auswahl
+zeigt alle vier Themen gleichzeitig, während `:root` immer nur eines trägt, ein
+`var(--ring-2)` zeigte also viermal dieselbe Farbe. Sie stehen deshalb als
+Literale im Stylesheet — und ein Test hält fest, dass jeder Tupfer wirklich in
+der Rampe seines Themas vorkommt.
 
 ## Sprachen
 

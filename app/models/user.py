@@ -26,6 +26,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin, utcnow
 from app.db.uuid7 import uuid7
 from app.i18n import DEFAULT_LANGUAGE
+from app.services.themes import DEFAULT_THEME
 from app.services.timezones import DEFAULT_TIMEZONE
 
 if TYPE_CHECKING:
@@ -83,6 +84,14 @@ class User(TimestampMixin, Base):
     # unbekannter Wert fällt beim Lesen still auf Europe/Berlin zurück.
     timezone: Mapped[str] = mapped_column(
         Text, nullable=False, default=DEFAULT_TIMEZONE, server_default=DEFAULT_TIMEZONE
+    )
+
+    # Das Farbthema. Vier Welten, je hell und dunkel; welche der beiden greift,
+    # entscheidet weiter das Betriebssystem. Text statt Enum wie überall hier,
+    # und ein unbekannter Wert fällt beim Lesen still auf die Vorgabe zurück —
+    # es ist Farbe, kein Betrag.
+    theme: Mapped[str] = mapped_column(
+        Text, nullable=False, default=DEFAULT_THEME, server_default=DEFAULT_THEME
     )
 
     api_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)

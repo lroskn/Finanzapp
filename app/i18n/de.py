@@ -361,6 +361,17 @@ MESSAGES: dict[str, str] = {
         "ihre Einordnung."
     ),
     "settings.timezone_submit": "Zeitzone übernehmen",
+    "settings.theme": "Farbe",
+    "settings.theme_hint": (
+        "Vier Farbwelten. Ob die helle oder die dunkle Fassung greift, "
+        "entscheidet weiterhin dein Betriebssystem — die Farbe wählt den Ton, "
+        "nicht die Helligkeit."
+    ),
+    "settings.theme_submit": "Farbe übernehmen",
+    "theme.nachtblau": "Nachtblau",
+    "theme.graphit": "Graphit",
+    "theme.moos": "Moos",
+    "theme.pflaume": "Pflaume",
     "settings.devices": "Angemeldete Geräte",
     "settings.device": "Gerät",
     "settings.last_seen": "Zuletzt gesehen",
@@ -536,6 +547,7 @@ MESSAGES: dict[str, str] = {
     "error.alias_empty": "Bezeichnung {name} ergibt normalisiert keinen Schlüssel",
     "error.unknown_language": "Unbekannte Sprache {language}",
     "error.unknown_timezone": "Unbekannte Zeitzone {timezone}",
+    "error.unknown_theme": "Unbekannte Farbe {theme}",
     "error.subscription_not_found": "Abo nicht gefunden",
     "error.subscription_end_before_start": "Das Ende darf nicht vor dem Beginn liegen",
     "error.subscription_interval": "Unbekannter Rhythmus {unit}, erlaubt sind {allowed}",

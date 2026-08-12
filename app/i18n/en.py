@@ -359,6 +359,17 @@ MESSAGES: dict[str, str] = {
         "UTC throughout — changing this changes no data, only how it is grouped."
     ),
     "settings.timezone_submit": "Apply time zone",
+    "settings.theme": "Colour",
+    "settings.theme_hint": (
+        "Four colour worlds. Whether the light or the dark variant applies is "
+        "still up to your operating system — the colour picks the hue, not the "
+        "brightness."
+    ),
+    "settings.theme_submit": "Apply colour",
+    "theme.nachtblau": "Midnight blue",
+    "theme.graphit": "Graphite",
+    "theme.moos": "Moss",
+    "theme.pflaume": "Plum",
     "settings.devices": "Signed-in devices",
     "settings.device": "Device",
     "settings.last_seen": "Last seen",
@@ -524,6 +535,7 @@ MESSAGES: dict[str, str] = {
     "error.alias_empty": "The name {name} normalises to an empty key",
     "error.unknown_language": "Unknown language {language}",
     "error.unknown_timezone": "Unknown time zone {timezone}",
+    "error.unknown_theme": "Unknown colour {theme}",
     "error.subscription_not_found": "Subscription not found",
     "error.subscription_end_before_start": "The end date cannot precede the start date",
     "error.subscription_interval": "Unknown interval {unit}, allowed are {allowed}",

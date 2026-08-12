@@ -20,6 +20,8 @@ from app.schemas.auth import (
     MeOut,
     PasswordChange,
     SessionOut,
+    ThemeChange,
+    ThemeOut,
     TimezoneChange,
     TimezoneOut,
     TokenOut,
@@ -42,6 +44,7 @@ async def read_me(user: CurrentUser) -> MeOut:
         has_password=user.password_hash != UNUSABLE_PASSWORD,
         language=user.language,
         timezone=user.timezone,
+        theme=user.theme,
     )
 
 
@@ -130,3 +133,14 @@ async def change_timezone(
             detail=i18n.t("error.unknown_timezone", lang, timezone=payload.timezone),
         ) from exc
     return TimezoneOut(timezone=name)
+
+
+@router.post("/me/theme", response_model=ThemeOut, summary="Farbthema setzen")
+async def change_theme(payload: ThemeChange, user: CurrentUser, session: SessionDep) -> ThemeOut:
+    """Stellt das Farbthema dieses Kontos um.
+
+    Vier Farbwelten, je hell und dunkel. Ob die helle oder die dunkle Fassung
+    greift, entscheidet weiterhin das Betriebssystem — das Thema wählt den
+    Farbton, nicht die Helligkeit.
+    """
+    return ThemeOut(theme=await user_service.set_theme(session, user, payload.theme))

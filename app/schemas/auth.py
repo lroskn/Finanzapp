@@ -60,6 +60,21 @@ class TimezoneOut(BaseModel):
     timezone: str
 
 
+class ThemeChange(BaseModel):
+    """Das Farbthema des eigenen Kontos.
+
+    Als ``Literal`` wie die Sprache und anders als die Zeitzone: die Menge ist
+    kurz, steht im Code und ändert sich nur, wenn jemand eine Palette dazubaut.
+    ``tests/test_themes.py`` prüft, dass sie zu ``themes.THEMES`` passt.
+    """
+
+    theme: Literal["nachtblau", "graphit", "moos", "pflaume"]
+
+
+class ThemeOut(BaseModel):
+    theme: str
+
+
 class SessionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -88,6 +103,7 @@ class MeOut(BaseModel):
     has_password: bool
     language: str
     timezone: str
+    theme: str
 
 
 class TokenOut(BaseModel):

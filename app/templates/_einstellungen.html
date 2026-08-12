@@ -80,6 +80,35 @@
     </div>
   </fieldset>
 
+  {# ---------------------------------------------------------------- Farbe #}
+  {#  Vier Farbwelten. Hell oder dunkel entscheidet weiter das Betriebssystem —
+      das Thema wählt den Ton, nicht die Helligkeit. Deshalb gibt es hier
+      **eine** Auswahl und keinen zweiten Schalter daneben.
+
+      Die Farbtupfer sind Vorschau: die Stufen 2–4 der hellen Ringrampe des
+      jeweiligen Themas. Sie stehen als CSS in base.html und nicht als
+      Farbwerte hier im Markup — und weil sie dort eine Wiederholung sind,
+      hängt ein Test daran (tests/test_themes.py). #}
+  <fieldset>
+    <legend>{{ t('settings.theme') }}</legend>
+    <p class="hint" style="margin-bottom:.6rem">{{ t('settings.theme_hint') }}</p>
+    <div class="themes">
+      {% for name in themes %}
+        <label class="theme-choice" data-theme="{{ name }}">
+          <input type="radio" name="theme" value="{{ name }}"
+                 {% if name == theme %}checked{% endif %}>
+          <span class="swatch" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="theme-name">{{ name | thema }}</span>
+        </label>
+      {% endfor %}
+    </div>
+    <div class="idrow" style="margin-top:.8rem">
+      <button type="button" class="ghost" data-act="save-theme">
+        {{ t('settings.theme_submit') }}
+      </button>
+    </div>
+  </fieldset>
+
   {# -------------------------------------------------------------- Token #}
   <fieldset>
     <legend>{{ t('settings.token') }}</legend>

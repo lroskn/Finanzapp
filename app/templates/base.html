@@ -1,8 +1,14 @@
 <!doctype html>
 {# lang kommt aus dem Kontext (app/web/views.py:_context). Es ist kein
    Schmuck: Vorleseprogramme wählen danach die Aussprache, und der Browser
-   bietet die Übersetzung danach an. #}
-<html lang="{{ html_lang }}">
+   bietet die Übersetzung danach an.
+
+   data-theme wählt die Farbwelt. Es steht am <html> und nicht am <body>,
+   damit die Variablen schon auf :root gelten — der Seitengrund wird von dort
+   gelesen, bevor <body> überhaupt existiert. Nachtblau trägt kein Attribut:
+   es ist die Fassung auf bare :root, und damit greift es auch, wenn der Wert
+   fehlt oder unbekannt ist. #}
+<html lang="{{ html_lang }}"{% if theme and theme != "nachtblau" %} data-theme="{{ theme }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -76,6 +82,83 @@
         --ring-4: #256abf;
         --ring-5: #184f95;
         --ring-rest: #898781;
+      }
+    }
+
+    /* ---------------------------------------------------------------------
+       Die drei weiteren Farbwelten (users.theme, Migration 0012).
+
+       Das Thema wählt den **Farbton**, nicht die Helligkeit: hell oder dunkel
+       entscheidet weiter das Betriebssystem. Zwei getrennte Einstellungen
+       wären zwei Fragen für eine Entscheidung, und eine App, die die
+       Systemeinstellung ignoriert, steht nachts als Leuchtkasten da.
+
+       **Die Ringrampen sind nicht erfunden, sondern gedreht.** Die von
+       Nachtblau ist gegen echte Flächen gemessen (siehe CLAUDE.md, „Warum der
+       Ring einfarbig verläuft"). Die drei hier übernehmen deren
+       Helligkeitsfolge **exakt** und ändern nur Farbton und Sättigung; damit
+       sind Abhebung gegen die Fläche, Schrittabstand und Monotonie
+       strukturell dieselben und nicht neu zu erraten. Grün und Violett sind
+       dabei gedämpft, weil sie bei gleicher Luminanz greller wirken als Blau.
+
+       Wer eine fünfte Welt ergänzt, macht es genauso. Eine frei gewählte
+       Rampe fällt in genau einem der beiden Modi durch, und das merkt man
+       beim Hinsehen nicht. --neg und --pos bleiben überall dieselben: sie
+       sind Signalfarben und keine Dekoration.
+       --------------------------------------------------------------------- */
+
+    /* Graphit — neutrale Flächen, Rampe in Bronze. Grau ginge nicht: die
+       Rampe wäre von --ring-rest nicht zu unterscheiden. */
+    :root[data-theme="graphit"] {
+      --page: #f1f1ef; --bg: #ffffff; --fg: #1c1c1a;
+      --muted: #63635e; --line: #e5e5e1;
+      --head-top: #232320; --head-bottom: #4d4d47; --curve: #e8e2d2;
+      --ring-1: #4a320f; --ring-2: #7c541e; --ring-3: #9f6e2b;
+      --ring-4: #c9882c; --ring-5: #dea960;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme="graphit"] {
+        --page: #111110; --bg: #1c1c1a; --fg: #ececea;
+        --muted: #a0a09a; --line: #2e2e2b;
+        --head-top: #171715; --head-bottom: #3a3a35;
+        --ring-1: #f4ddbb; --ring-2: #dea960; --ring-3: #b57926;
+        --ring-4: #8c6226; --ring-5: #6b4919;
+      }
+    }
+
+    /* Moos */
+    :root[data-theme="moos"] {
+      --page: #ecf3ee; --bg: #ffffff; --fg: #13211a;
+      --muted: #566b5f; --line: #dfe9e2;
+      --head-top: #122217; --head-bottom: #33513f; --curve: #d2f0dd;
+      --ring-1: #1b3e2c; --ring-2: #30674b; --ring-3: #418563;
+      --ring-4: #4ba679; --ring-5: #75c29c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme="moos"] {
+        --page: #0b120e; --bg: #151d18; --fg: #e6ede9;
+        --muted: #94a89c; --line: #252f29;
+        --head-top: #0d1712; --head-bottom: #28402f;
+        --ring-1: #c5e7d6; --ring-2: #75c29c; --ring-3: #43966c;
+        --ring-4: #3a7558; --ring-5: #2a5941;
+      }
+    }
+
+    /* Pflaume */
+    :root[data-theme="pflaume"] {
+      --page: #f3eef7; --bg: #ffffff; --fg: #1e1526;
+      --muted: #68597a; --line: #e8dff0;
+      --head-top: #241730; --head-bottom: #4b3a5e; --curve: #e6d6f7;
+      --ring-1: #502360; --ring-2: #853e9c; --ring-3: #a25bba;
+      --ring-4: #ba7fce; --ring-5: #cfa4dd;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme="pflaume"] {
+        --page: #100b15; --bg: #1b1420; --fg: #ece6f0;
+        --muted: #a496b3; --line: #2c2233;
+        --head-top: #170f1e; --head-bottom: #38293f;
+        --ring-1: #eddaf3; --ring-2: #cfa4dd; --ring-3: #b16bc8;
+        --ring-4: #964aaf; --ring-5: #733687;
       }
     }
     * { box-sizing: border-box; }
@@ -241,6 +324,42 @@
              padding: .45rem .5rem; border: 1px solid var(--line); border-radius: 6px; }
     button.ghost { width: auto; background: none; color: var(--fg);
                    border: 1px solid var(--line); font-weight: 500; }
+
+    /* Die Themenauswahl. Radios statt <select>, weil die Farbe sichtbar sein
+       muss, um wählbar zu sein — ein Klappmenü mit vier Wörtern beantwortet
+       genau die Frage nicht, die man hier hat. */
+    .themes { display: flex; gap: .5rem; flex-wrap: wrap; }
+    .theme-choice { display: flex; align-items: center; gap: .45rem; margin: 0;
+                    padding: .45rem .6rem .45rem .5rem; cursor: pointer;
+                    border: 1px solid var(--line); border-radius: 8px;
+                    color: var(--fg); font-size: .85rem; }
+    .theme-choice:has(input:checked) { border-color: var(--fg); }
+    /* Der Radio bleibt bedienbar und fokussierbar — nur klein. Ihn zu
+       verstecken hieße, die Auswahl mit der Tastatur unbrauchbar zu machen. */
+    .theme-choice input { width: auto; margin: 0; }
+    .swatch { display: inline-flex; border-radius: 4px; overflow: hidden;
+              border: 1px solid var(--line); }
+    .swatch i { display: block; width: .7rem; height: 1.1rem; }
+
+    /* Die drei Tupfer sind die Stufen 2–4 der **hellen** Rampe des jeweiligen
+       Themas. Sie stehen hier ein zweites Mal, weil die Auswahl alle vier
+       Themen gleichzeitig zeigt, während `:root` immer nur eines trägt — ein
+       `var(--ring-2)` zeigte viermal dieselbe Farbe.
+
+       Damit die Wiederholung nicht abdriftet, prüft `tests/test_themes.py`,
+       dass jeder Tupfer wirklich in der Rampe seines Themas vorkommt. */
+    .theme-choice[data-theme="nachtblau"] i:nth-child(1) { background: #1c5cab; }
+    .theme-choice[data-theme="nachtblau"] i:nth-child(2) { background: #2a78d6; }
+    .theme-choice[data-theme="nachtblau"] i:nth-child(3) { background: #5598e7; }
+    .theme-choice[data-theme="graphit"]   i:nth-child(1) { background: #7c541e; }
+    .theme-choice[data-theme="graphit"]   i:nth-child(2) { background: #9f6e2b; }
+    .theme-choice[data-theme="graphit"]   i:nth-child(3) { background: #c9882c; }
+    .theme-choice[data-theme="moos"]      i:nth-child(1) { background: #30674b; }
+    .theme-choice[data-theme="moos"]      i:nth-child(2) { background: #418563; }
+    .theme-choice[data-theme="moos"]      i:nth-child(3) { background: #4ba679; }
+    .theme-choice[data-theme="pflaume"]   i:nth-child(1) { background: #853e9c; }
+    .theme-choice[data-theme="pflaume"]   i:nth-child(2) { background: #a25bba; }
+    .theme-choice[data-theme="pflaume"]   i:nth-child(3) { background: #ba7fce; }
     button.ghost:hover { border-color: var(--fg); }
     button.ghost.warn { color: var(--neg); border-color: var(--neg); }
     details.danger { margin-top: 1rem; }
@@ -845,6 +964,21 @@
            in jedem gerenderten Zeitstempel der Seite und in den Zahlen der
            Auswertung. Sie im DOM nachzuziehen hieße, die Umrechnung ein
            zweites Mal in JS zu haben. */
+        /* Auch hier neu laden: das data-theme sitzt am <html>, und die
+           Farbvariablen werden von dort gelesen. Es im DOM umzusetzen ginge
+           zwar — aber die Einstellungen stehen als Fenster über einer fremden
+           Seite, und die müsste danach ohnehin neu gezeichnet werden. */
+        async "save-theme"() {
+          const gewaehlt = root.querySelector('input[name="theme"]:checked');
+          if (!gewaehlt) return;
+          const res = await api("/api/me/theme", {
+            method: "POST",
+            json: { theme: gewaehlt.value },
+          });
+          if (!res.ok) return show(msg(), await describeError(res), false);
+          location.reload();
+        },
+
         async "save-timezone"() {
           const res = await api("/api/me/timezone", {
             method: "POST",

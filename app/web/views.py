@@ -48,6 +48,7 @@ from app.services import reporting as reporting_service
 from app.services import sessions as session_service
 from app.services import shares as share_service
 from app.services import subscriptions as subscription_service
+from app.services import themes as theme_service
 from app.services import timezones as timezone_service
 
 log = logging.getLogger(__name__)
@@ -100,6 +101,18 @@ def _zahlart(ctx: dict[str, object], value: object, empty: str = "—") -> str:
 
 
 @pass_context
+def _thema(ctx: dict[str, object], key: object) -> str:
+    """Themenschlüssel → Beschriftung.
+
+    Als Filter und nicht als ``t('theme.' ~ key)`` im Template, aus demselben
+    Grund wie bei ``zahlart``: der Schlüssel-Scanner in ``tests/test_i18n.py``
+    sieht nur literale Strings und hielte ``theme.`` für einen fehlenden
+    Eintrag. ``tests/test_themes.py`` prüft die Vollständigkeit selbst.
+    """
+    return i18n.t(f"theme.{theme_service.normalize(str(key))}", _lang(ctx))
+
+
+@pass_context
 def _tz(ctx: dict[str, object]) -> ZoneInfo:
     """Die Zone des angemeldeten Benutzers, aus dem Template-Kontext.
 
@@ -143,6 +156,7 @@ templates.env.filters["pct"] = _pct
 templates.env.filters["datum"] = _date
 templates.env.filters["zeitpunkt"] = _datetime
 templates.env.filters["zahlart"] = _zahlart
+templates.env.filters["thema"] = _thema
 templates.env.globals["t"] = _t
 # Die Zahlartenliste als Global statt als Kontextwert: sie hängt an keinem
 # Benutzer und an keiner Abfrage, und _zahlarten.html wird von vier Seiten
@@ -226,6 +240,11 @@ def _context(request: Request, user: User, page: str, **extra: object) -> dict[s
         # Renderweg ohne Zone gibt. Die Datums- und Zeitfilter holen sie von
         # hier, eine Seite ohne sie stünde still in UTC da.
         "tz": timezone_service.normalize(user.timezone),
+        # Die Farbwelt. Steht im Kontext und nicht als Global, weil sie am
+        # Konto hängt — und normalisiert, damit ein unbekannter Wert die Seite
+        # in der Standardfarbe zeigt statt ein data-theme zu setzen, zu dem es
+        # keine Palette gibt.
+        "theme": theme_service.normalize(user.theme),
         "html_lang": i18n.html_lang(user.language),
         # Der JS-Teil des Katalogs, den base.html als JSON ins Markup legt.
         "js_messages": i18n.catalog_for(user.language, "js."),
@@ -452,6 +471,7 @@ async def _einstellungen_context(
         # Wer eine exotische Zone braucht, setzt sie über die API — das
         # Teilstück hängt einen so gesetzten Wert vorn an.
         timezones=timezone_service.COMMON_TIMEZONES,
+        themes=theme_service.THEMES,
         **extra,
     )
 
