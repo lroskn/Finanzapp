@@ -350,7 +350,7 @@ async def buchungen(
             "buchungen",
             rows=await ledger_service.recent_rows(session, user.id, limit=INDEX_LIMIT),
             recent_counterparts=await share_service.recent_counterparts(session, user.id),
-            transaction_categories=await category_service.transaction_categories(session),
+            transaction_categories=await category_service.transaction_categories(session, user.id),
         ),
     )
 
@@ -510,7 +510,7 @@ async def abos(request: Request, session: SessionDep, user: CurrentWebUser) -> H
             icon_letter=subscription_service.icon_letter,
             icon_hue=subscription_service.icon_hue,
             totals=subscription_service.monthly_totals(subs),
-            transaction_categories=await category_service.transaction_categories(session),
+            transaction_categories=await category_service.transaction_categories(session, user.id),
             recent_counterparts=await share_service.recent_counterparts(session, user.id),
         ),
     )
@@ -528,6 +528,7 @@ async def neu(request: Request, session: SessionDep, user: CurrentWebUser) -> HT
     Die DB wird nur für das Kategorienvokabular gelesen — reine Anzeige, kein
     zweiter Schreibweg.
     """
+    vokabular = await category_service.transaction_categories(session, user.id)
     return templates.TemplateResponse(
         request=request,
         name="erfassen.html",
@@ -535,8 +536,8 @@ async def neu(request: Request, session: SessionDep, user: CurrentWebUser) -> HT
             request,
             user,
             "neu",
-            transaction_categories=await category_service.transaction_categories(session),
-            merchant_categories=category_service.MERCHANT_CATEGORIES,
+            transaction_categories=vokabular,
+            merchant_categories=category_service.merchant_categories_for(vokabular),
             recent_counterparts=await share_service.recent_counterparts(session, user.id),
         ),
     )
@@ -576,6 +577,7 @@ async def pruefen_detail(
         )
 
     booked = await receipt_service.booked_transaction(session, attachment)
+    vokabular = await category_service.transaction_categories(session, user.id)
 
     return templates.TemplateResponse(
         request=request,
@@ -592,9 +594,12 @@ async def pruefen_detail(
             categories=await alias_service.known_categories(session),
             # …und das hier die **Kategorien** ganzer Buchungen (Lebensmittel).
             # Zwei Vokabulare, die nie ein Topf werden dürfen — Begründung in
-            # app/services/categories.py.
-            transaction_categories=await category_service.transaction_categories(session),
-            merchant_categories=category_service.MERCHANT_CATEGORIES,
+            # app/services/categories.py. Dieses hier gehört seit Migration
+            # 0010 **einem Benutzer**; der Händlervorschlag wird darauf
+            # beschnitten, damit er nichts in die Daten trägt, was das Konto
+            # nicht ohnehin führt.
+            transaction_categories=vokabular,
+            merchant_categories=category_service.merchant_categories_for(vokabular),
             recent_counterparts=await share_service.recent_counterparts(session, user.id),
         ),
     )

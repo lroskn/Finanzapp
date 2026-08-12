@@ -21,15 +21,24 @@ richtig ist und den dort niemand mehr los wird.
 
 from __future__ import annotations
 
+import uuid
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.transaction import Transaction
+from app.models.user_category import UserCategory
 
-# Startvokabular. Bewusst kurz und bewusst Code statt Tabelle: eine
-# Kategorienverwaltung ist in CLAUDE.md ausdrücklich nicht gebaut. Das Feld
-# bleibt Freitext — wer etwas anderes tippt, hat es damit angelegt, und beim
-# nächsten Aufruf steht es über transaction_categories() mit in der Liste.
+# Der Startbestand, mit dem Migration 0010 die **bestehenden** Konten geseedet
+# hat. Seither ist er Geschichte und kein Vokabular mehr: neue Konten fangen
+# leer an, und was jemand tippt, gehört ihm.
+#
+# Die Liste steht trotzdem hier, weil die Migration sie festhält und weil
+# ``tests/test_categories.py`` prüft, dass ``MERCHANT_CATEGORIES`` in nichts
+# hineinzeigt, was es nie gab. Wer sie erweitert, erweitert damit **nichts** —
+# der Seed ist gelaufen. Ein neuer Eintrag müsste als eigene Migration in die
+# Tabelle, und ob das eine gute Idee ist, ist genau die Frage, die unter
+# „Bewusst nicht gebaut" mit nein beantwortet ist.
 BASE_CATEGORIES: tuple[str, ...] = (
     "Drogerie",
     "Freizeit",
@@ -152,14 +161,48 @@ MERCHANT_CATEGORIES: dict[str, str] = {
 }
 
 
-async def transaction_categories(session: AsyncSession) -> list[str]:
-    """Das Vokabular für die ``datalist``: Startliste plus alles Vergebene.
+async def transaction_categories(session: AsyncSession, user_id: uuid.UUID) -> list[str]:
+    """Das Vokabular für die ``datalist`` — **eines Benutzers**.
+
+    Zwei Quellen, beide auf denselben Menschen gefiltert: sein Startbestand aus
+    ``user_categories`` und alles, was er selbst schon einmal vergeben hat. Wer
+    etwas Neues tippt, hat es damit angelegt; dafür braucht es weiterhin keine
+    Verwaltung, weil die zweite Quelle das von allein nachzieht.
+
+    ``user_id`` ist Pflichtparameter und hat bewusst keinen Vorgabewert. Diese
+    Funktion stand bis August 2026 ohne Filter da und zeigte die Fächer aller
+    Konten auf diesem Host — die Sorte Fehler, die mit einem einzigen
+    Testkonto in keiner Antwort falsch aussieht. Ein Default hätte genau das
+    wieder möglich gemacht; so scheitert ein vergessener Aufruf beim Import.
 
     Anders als bei den Warengruppen (``aliases.known_categories()``) gibt es
     hier keine Bestätigung, die zu berücksichtigen wäre: eine Kategorie steht
     nur an einer Buchung, und eine Buchung legt immer ein Mensch an.
     """
-    rows = await session.scalars(
-        select(Transaction.category).where(Transaction.category.is_not(None)).distinct()
+    eigene = await session.scalars(
+        select(Transaction.category)
+        .where(Transaction.user_id == user_id, Transaction.category.is_not(None))
+        .distinct()
     )
-    return sorted({*BASE_CATEGORIES, *rows})
+    startbestand = await session.scalars(
+        select(UserCategory.name).where(UserCategory.user_id == user_id)
+    )
+    return sorted({*startbestand, *eigene})
+
+
+def merchant_categories_for(vokabular: list[str]) -> dict[str, str]:
+    """Die Händlertabelle, beschnitten auf das Vokabular des Benutzers.
+
+    ``MERCHANT_CATEGORIES`` schlägt deutsche Kategorienamen vor. Ungefiltert
+    trüge der Vorschlag „Lebensmittel" in ein spanisches Konto, das gerade
+    dabei ist, sich ``Alimentación`` aufzubauen — und zwar nicht als Anzeige,
+    sondern als Wert in der Datenbank, wo er bleibt.
+
+    Deshalb wird nur vorgeschlagen, was der Benutzer **schon führt**. Das
+    begrenzt sich von selbst: ein leeres Konto bekommt gar keine Vorschläge,
+    und mit jedem getippten Fach schalten sich die passenden Händler frei. Es
+    ist derselbe Rang wie das gedruckte Minus beim Gutschrift-Häkchen — ein
+    Vorschlag darf ausbleiben, er darf nur nichts erfinden.
+    """
+    bekannt = set(vokabular)
+    return {key: cat for key, cat in MERCHANT_CATEGORIES.items() if cat in bekannt}

@@ -154,6 +154,11 @@ users ──1:n──> user_sessions
   ├──1:n──> attachments   (transaction_id ist NULLABLE:
   │                        ein Beleg kann vor der Buchung da sein)
   │
+  ├──1:n──> user_categories (der Startbestand der Kategorien-datalist,
+  │                          bewusst **ohne** Beziehung zu transactions:
+  │                          die Buchung kopiert den Namen — siehe
+  │                          „Kategorie (Buchungsebene)")
+  │
   └──1:n──> subscriptions  (bewusst **ohne** Beziehung zu transactions:
                             die Verbindung ist source='subscription' plus
                             external_id='<abo_id>:<datum>' — siehe „Abos")
@@ -224,16 +229,47 @@ den aus der Tabelle niemand mehr entfernt.
 
 ### Kategorie (Buchungsebene)
 
-`transactions.category` ist Freitext mit `datalist`, gefüllt aus
-`BASE_CATEGORIES` **plus allem, was schon vergeben ist** — wer etwas Neues
-tippt, hat es damit angelegt. Eine Kategorienverwaltung gibt es weiterhin nicht
-(siehe „Bewusst nicht gebaut"), und sie wird hier auch nicht durch die
-Hintertür nachgereicht.
+`transactions.category` ist Freitext mit `datalist`, und **das Vokabular gehört
+einem Benutzer**. Es hat seit Migration 0010 zwei Quellen, beide auf denselben
+Menschen gefiltert: seinen Startbestand in `user_categories` und alles, was er
+selbst schon vergeben hat. Wer etwas Neues tippt, hat es damit angelegt — die
+zweite Quelle zieht das von allein nach.
+
+Bis August 2026 stand dort `BASE_CATEGORIES` aus dem Code plus alles, was
+**irgendwer** auf diesem Host vergeben hatte. Beides war falsch:
+
+- Die Liste über alle Konten war eine vergessene `WHERE user_id`-Klausel. Kein
+  Betrag und kein Händler standen darin, aber sehr wohl die Auskunft, welche
+  Fächer die anderen führen — dieselbe Sorte Fehler, die `tests/test_trennung.py`
+  sonst überall abfängt und die mit einem einzigen Testkonto in keiner Antwort
+  falsch aussieht.
+- Eine **deutsche** Startliste ist auf einer spanischen Oberfläche eine
+  Einladung, dasselbe Fach ein zweites Mal unter anderem Namen anzulegen.
+  Kategorien werden nicht übersetzt (siehe „Sprachen") — also darf die App auch
+  keine vorgeben, die eine Sprache behauptet, die der Benutzer nicht spricht.
+
+Migration 0010 hat die bestehenden Konten einmalig geseedet: neun
+Standardkategorien plus alles, was sie schon vergeben hatten. **Neue Konten
+fangen leer an.** `BASE_CATEGORIES` steht weiter im Code, ist aber ab da
+Geschichte und kein Vokabular mehr — wer die Konstante erweitert, erweitert
+nichts.
+
+**Eine Kategorienverwaltung ist das trotzdem nicht** (siehe „Bewusst nicht
+gebaut"). Es gibt keine Oberfläche dafür, keinen Endpunkt und keinen Weg,
+einen Eintrag umzubenennen. Die Tabelle ist ausschließlich der Startbestand;
+der Unterschied zu vorher ist nur, dass der Anfang jetzt jemandem gehört.
 
 `MERCHANT_CATEGORIES` schlägt aus dem Händlernamen vor. Das ist ein
 **Vorschlag** im selben Rang wie das gedruckte Minus beim Gutschrift-Häkchen:
 er landet ausschließlich in einem *leeren* Feld, und wer selbst etwas eingetragen
 hat, behält es.
+
+Vorgeschlagen wird aber nur, was der Benutzer **schon führt**
+(`merchant_categories_for()`). Ungefiltert trüge „Lidl" die Kategorie
+`Lebensmittel` in ein spanisches Konto, und zwar nicht als Anzeige, sondern als
+Wert in der Datenbank, wo er bleibt. Die Beschränkung hebt sich von selbst auf:
+ein leeres Konto bekommt keine Vorschläge, und mit jedem getippten Fach
+schalten sich die passenden Händler frei.
 
 Der Abgleich läuft im Browser (`App.guessCategory` in `base.html`), die Tabelle
 steht in Python. Zwei Konsequenzen für die Schlüssel dort, beide erzwungen durch
@@ -1633,6 +1669,13 @@ Auswertung gruppiert nach dem Namen — eine halb übersetzte Liste ergäbe zwei
 Ringsegmente für dasselbe Fach. Übersetzbar wäre sie erst mit einer stabilen
 Identität, und das ist die Kategorienverwaltung unter „Bewusst nicht gebaut".
 
+Der Weg dorthin war ein anderer: seit Migration 0010 gehört das
+Kategorienvokabular **einem Benutzer**, und neue Konten fangen leer an. Damit
+gibt die App keine deutschen Fächer mehr an jemanden aus, der auf Spanisch
+arbeitet — er tippt seine eigenen. Übersetzt wird deshalb trotzdem nichts:
+was in der Spalte steht, hat ein Mensch geschrieben und bleibt stehen. Details
+unter „Kategorie (Buchungsebene)".
+
 ### Die Sprache hängt am Konto
 
 `users.language` (Migration 0006, Text mit `server_default 'de'`, kein
@@ -1789,6 +1832,14 @@ Bankanbindung, PayPal, Kategorien-Verwaltung, Budgets, Reverse Proxy. Die
 Struktur ist dafür offen gehalten (`source`-Muster, OCR-Protocol, nullable
 `transaction_id`), aber nichts davon wird jetzt implementiert. Nicht
 vorauseilend anfangen.
+
+> **`user_categories` ist keine Kategorien-Verwaltung**, auch wenn seit
+> Migration 0010 eine Tabelle dasteht. Sie hält den Startbestand je Benutzer
+> und sonst nichts: kein Endpunkt, keine Oberfläche, kein Umbenennen, kein
+> Löschen. Wer daraus eine Verwaltung machen will, muss vorher beantworten,
+> was ein Umbenennen mit den Buchungen macht, die den Namen **kopiert** haben —
+> und die Antwort darauf ist dieselbe wie im Wörterbuch-Kapitel: gar nichts,
+> es sei denn, ein Mensch entscheidet es ausdrücklich.
 
 Auch weiterhin nicht gebaut, obwohl es jetzt Benutzer gibt: Rollen und Rechte,
 eine Benutzerverwaltung in der Oberfläche, eine Registrierungsseite, ein

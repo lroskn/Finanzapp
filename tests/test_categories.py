@@ -17,13 +17,15 @@ from decimal import Decimal
 
 from httpx import AsyncClient
 
+from app.models.user_category import UserCategory
 from app.money import format_qty
 from app.services.categories import (
     BASE_CATEGORIES,
     MERCHANT_CATEGORIES,
+    merchant_categories_for,
     transaction_categories,
 )
-from tests.conftest import AUTH
+from tests.conftest import AUTH, OTHER_HANDLE, owner_id
 
 
 class TestVokabular:
@@ -46,7 +48,14 @@ class TestVokabular:
             assert key == key.lower(), key
             assert key.isascii(), key
 
-    async def test_vokabular_enthaelt_startliste_und_vergebenes(self, client, session) -> None:
+    async def test_vokabular_enthaelt_startbestand_und_vergebenes(self, client, session) -> None:
+        """Zwei Quellen, beide auf denselben Menschen gefiltert.
+
+        Der Testbenutzer entsteht **nach** Migration 0010 und hat deshalb
+        keinen Startbestand — genau wie ein frisch angelegtes Konto im Betrieb.
+        Sein Vokabular ist also exakt das, was er selbst vergeben hat. Dass der
+        Startbestand trotzdem gelesen wird, prüft der Test darunter.
+        """
         res = await client.post(
             "/api/expenses",
             json={
@@ -59,11 +68,72 @@ class TestVokabular:
         )
         assert res.status_code == 201
 
-        vokabular = await transaction_categories(session)
-        assert set(BASE_CATEGORIES) <= set(vokabular)
+        vokabular = await transaction_categories(session, await owner_id(session))
         # Selbst getippt, nirgends registriert — und trotzdem beim nächsten Mal dabei.
-        assert "Wochenmarkt" in vokabular
-        assert vokabular == sorted(set(vokabular))
+        assert vokabular == ["Wochenmarkt"]
+
+    async def test_ein_neues_konto_faengt_leer_an(self, session) -> None:
+        """Der Punkt der ganzen Umstellung.
+
+        Eine deutsche Startliste auf einer spanischen Oberfläche lädt dazu ein,
+        dasselbe Fach ein zweites Mal unter anderem Namen anzulegen. Kategorien
+        werden nicht übersetzt — also gibt die App auch keine vor.
+        """
+        assert await transaction_categories(session, await owner_id(session)) == []
+
+    async def test_der_startbestand_zaehlt_mit(self, session) -> None:
+        """Was Migration 0010 den bestehenden Konten hineingeschrieben hat.
+
+        Der Eintrag steht in ``user_categories`` und an keiner Buchung — er
+        überlebt damit das Löschen der letzten Buchung seiner Kategorie, und
+        genau das ist der Sinn eines Vokabulars.
+        """
+        ich = await owner_id(session)
+        session.add(UserCategory(user_id=ich, name="Lebensmittel"))
+        await session.commit()
+
+        assert await transaction_categories(session, ich) == ["Lebensmittel"]
+
+    async def test_das_vokabular_des_anderen_bleibt_drueben(self, client, session) -> None:
+        """Die vergessene ``WHERE user_id``-Klausel, wegen der das gebaut wurde.
+
+        Kein Betrag und kein Händler standen in der alten Liste, aber sehr wohl
+        die Auskunft, welche Fächer die anderen Konten auf diesem Host führen.
+        Geprüft wird in beide Richtungen — mit einem einzigen Konto sieht eine
+        fehlende Klausel in keiner Antwort falsch aus.
+        """
+        ich = await owner_id(session)
+        andere = await owner_id(session, OTHER_HANDLE)
+        session.add(UserCategory(user_id=andere, name="Herbario"))
+        await session.commit()
+
+        await client.post(
+            "/api/expenses",
+            json={
+                "merchant": "Hofladen",
+                "amount_cents": -1250,
+                "payment_method": "cash",
+                "category": "Wochenmarkt",
+            },
+            headers=AUTH,
+        )
+
+        assert await transaction_categories(session, ich) == ["Wochenmarkt"]
+        assert await transaction_categories(session, andere) == ["Herbario"]
+
+    def test_der_haendlervorschlag_bleibt_im_vokabular(self) -> None:
+        """Ein Vorschlag darf ausbleiben, er darf nur nichts erfinden.
+
+        Ungefiltert trüge „Lidl" die Kategorie ``Lebensmittel`` in ein
+        spanisches Konto — und zwar nicht als Anzeige, sondern als Wert in der
+        Datenbank, wo er bleibt.
+        """
+        assert merchant_categories_for([]) == {}
+
+        beschnitten = merchant_categories_for(["Lebensmittel"])
+        assert beschnitten["lidl"] == "Lebensmittel"
+        assert set(beschnitten.values()) == {"Lebensmittel"}
+        assert "dm" not in beschnitten  # zeigt auf Drogerie, das hier keiner führt
 
 
 class TestMengenformat:

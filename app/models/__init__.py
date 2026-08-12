@@ -12,6 +12,7 @@ from app.models.share import ExpenseShare, ExpenseShareItem
 from app.models.subscription import Subscription
 from app.models.transaction import Transaction
 from app.models.user import User, UserSession
+from app.models.user_category import UserCategory
 
 __all__ = [
     "Base",
@@ -23,5 +24,6 @@ __all__ = [
     "Subscription",
     "Transaction",
     "User",
+    "UserCategory",
     "UserSession",
 ]
