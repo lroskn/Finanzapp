@@ -223,6 +223,31 @@
     dialog tfoot th, dialog tfoot td { border-bottom: 0; font-weight: 600; }
     dialog .close { margin-top: 1rem; }
     dialog .close button { width: auto; }
+    /* Die Einstellungen sind länger als ein Bildschirm. Ohne diese zwei Zeilen
+       wüchse das Fenster über die Fensterkante hinaus und der untere Teil wäre
+       unerreichbar — ein <dialog> scrollt nicht von selbst. */
+    dialog { max-height: min(85vh, 52rem); overflow: auto; }
+
+    /* ---- Einstellungen ---------------------------------------------------- */
+
+    /* Steht hier und nicht im Teilstück: das Markup wird in beliebige Seiten
+       eingehängt, und ein <style> im eingefügten HTML wäre bei jedem Öffnen ein
+       weiteres im Dokument. */
+    .idrow { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+    .bigid { font-size: 1.6rem; font-weight: 600; letter-spacing: .12em;
+             font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+             font-size: .875rem; word-break: break-all; flex: 1; min-width: 12rem;
+             padding: .45rem .5rem; border: 1px solid var(--line); border-radius: 6px; }
+    button.ghost { width: auto; background: none; color: var(--fg);
+                   border: 1px solid var(--line); font-weight: 500; }
+    button.ghost:hover { border-color: var(--fg); }
+    button.ghost.warn { color: var(--neg); border-color: var(--neg); }
+    details.danger { margin-top: 1rem; }
+    details.danger summary { font-size: .8rem; color: var(--muted); cursor: pointer; }
+    /* Die Sprachauswahl bekommt kein margin-top wie die Formularfelder: sie
+       steht in einer Zeile neben ihrem Knopf, nicht unter einem Label. */
+    [data-el="language"] { margin-top: 0; }
 
     /* ---- Auswertung ------------------------------------------------------ */
 
@@ -667,7 +692,140 @@
       location.href = "/login";
     }
 
-    return { api, logout,
+    /* Verhalten der Einstellungen. Seite und Fenster teilen es sich, weil sie
+       sich auch das Markup teilen (_einstellungen.html).
+
+       `root` ist das [data-settings]-Element, und **alles** wird relativ dazu
+       gesucht. Das ist keine Stilfrage: das Teilstück hängt im Fenster mitten
+       in einer fremden Seite, und ein document.getElementById("msg") träfe auf
+       /geteilt die Meldungsbox jener Seite. Deshalb data-el statt id.
+
+       Diese Funktion wird hier nur *definiert* — der Block darf beim Laden das
+       DOM nicht anfassen, siehe oben. */
+    function bindSettings(root) {
+      const el = (name) => root.querySelector(`[data-el="${name}"]`);
+      const msg = () => el("msg");
+      const MASK = "••••••••••••••••••••••••";
+
+      /* Der Token steht bewusst NICHT im Markup, obwohl die Seite hinter der
+         Anmeldung liegt: so taucht er nicht im Seitenquelltext auf, den ein
+         Browser cachet oder ein Screenshot mitnimmt. Er wird erst geholt, wenn
+         jemand danach fragt. */
+      let tokenValue = null;
+
+      async function fetchToken() {
+        if (tokenValue !== null) return tokenValue;
+        const res = await api("/api/me");
+        if (!res.ok) throw new Error(await describeError(res));
+        tokenValue = (await res.json()).api_token;
+        return tokenValue;
+      }
+
+      function showToken(value) {
+        const field = el("token");
+        field.textContent = value;
+        field.dataset.hidden = "0";
+        const button = root.querySelector('[data-act="reveal"]');
+        button.textContent = button.dataset.hide;
+        root.querySelector('[data-act="copy-token"]').hidden = false;
+      }
+
+      async function copy(text, label) {
+        try {
+          await navigator.clipboard.writeText(text);
+          show(msg(), T("copied", { label }), true);
+        } catch {
+          /* Ohne HTTPS gibt es in manchen Browsern keine Zwischenablage. Dann
+             wenigstens melden, dass es an der Umgebung liegt — eine stumme
+             Schaltfläche wäre die schlechtere Auskunft. */
+          show(msg(), T("copy_failed", { label }), false);
+        }
+      }
+
+      const actions = {
+        async "copy-id"() {
+          await copy(el("public-id").textContent.trim(), T("public_id"));
+        },
+
+        async reveal(button) {
+          const field = el("token");
+          if (field.dataset.hidden === "0") {
+            field.textContent = MASK;
+            field.dataset.hidden = "1";
+            button.textContent = button.dataset.show;
+            root.querySelector('[data-act="copy-token"]').hidden = true;
+            return;
+          }
+          showToken(await fetchToken());
+        },
+
+        async "copy-token"() {
+          await copy(await fetchToken(), T("token"));
+        },
+
+        async rotate() {
+          if (!confirm(T("rotate_confirm"))) return;
+          const res = await api("/api/me/token", { method: "POST" });
+          if (!res.ok) return show(msg(), await describeError(res), false);
+          tokenValue = (await res.json()).api_token;
+          showToken(tokenValue);
+          show(msg(), T("token_rotated"), true);
+        },
+
+        /* Nach dem Speichern neu laden statt die Beschriftungen im DOM zu
+           tauschen: die Oberfläche besteht fast nur aus Text, und ihn hier ein
+           zweites Mal — in JS, aus einem zweiten Katalog — zusammenzusetzen
+           wäre genau die Doppelung, die der Serverrender vermeidet. */
+        async "save-language"() {
+          const res = await api("/api/me/language", {
+            method: "POST",
+            json: { language: el("language").value },
+          });
+          if (!res.ok) return show(msg(), await describeError(res), false);
+          location.reload();
+        },
+
+        // Kurzschreibweise, kein Rekursionsfall: das ist die Funktion von
+        // oben, nicht eine gleichnamige Methode, die sich selbst aufruft.
+        logout,
+
+        async "logout-all"() {
+          if (!confirm(T("logout_all_confirm"))) return;
+          const res = await api("/api/auth/logout-all", { method: "POST" });
+          if (!res.ok) return show(msg(), await describeError(res), false);
+          location.reload();
+        },
+      };
+
+      root.addEventListener("click", async (event) => {
+        const button = event.target.closest("[data-act]");
+        if (!button) return;
+        const action = actions[button.dataset.act];
+        if (!action) return;
+        try {
+          await action(button);
+        } catch (err) {
+          show(msg(), err.message, false);
+        }
+      });
+
+      root.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const form = el("pw-form");
+        const res = await api("/api/me/password", {
+          method: "POST",
+          json: {
+            current_password: el("pw-current").value,
+            new_password: el("pw-new").value,
+          },
+        });
+        if (!res.ok) return show(msg(), await describeError(res), false);
+        form.reset();
+        show(msg(), T("password_changed"), true);
+      });
+    }
+
+    return { api, logout, bindSettings,
              eurosToCents, formatCents, centsToInput, guessCategory,
              show, describeError };
   })();
@@ -684,6 +842,77 @@
     {% endblock %}
     {% block content %}{% endblock %}
   </main>
+
+  {% if user %}
+    {# Die Einstellungen gehen über der Seite auf, auf der man gerade ist —
+       wer die Sprache umstellt oder seine Benutzer-ID vorlesen will, verliert
+       damit nicht seinen Platz in der Buchungsliste.
+
+       Das Fenster ist beim Ausliefern **leer**. Sein Inhalt kommt erst beim
+       Öffnen von `/einstellungen/inhalt`, und zwar aus demselben Teilstück,
+       das auch die Seite rendert. Zwei Gründe fürs Nachladen: die Sitzungs-
+       tabelle wäre sonst eine zusätzliche Abfrage auf **jeder** Seite, und
+       eine Liste offener Geräte, die seit dem Seitenaufbau veraltet, ist
+       genau die Auskunft, die man nicht veraltet haben will. #}
+    <dialog id="einstellungen" aria-label="{{ t('settings.title') }}">
+      <div data-el="body"></div>
+      <form method="dialog" class="close"><button>{{ t('common.close') }}</button></form>
+    </dialog>
+
+    <script>
+    (() => {
+      "use strict";
+      const A = window.App;
+
+      /* Auf der Seite selbst steht das Markup schon da — dann wird es direkt
+         gebunden und der Link in der Navigation bleibt ein Link. */
+      const inline = document.querySelector("main [data-settings]");
+      if (inline) A.bindSettings(inline);
+
+      const dialog = document.getElementById("einstellungen");
+      const body = dialog.querySelector('[data-el="body"]');
+
+      function fail(text) {
+        const p = document.createElement("p");
+        p.className = "msg err";
+        p.textContent = text;
+        body.replaceChildren(p);
+      }
+
+      async function open() {
+        dialog.showModal();
+        try {
+          // Jedes Öffnen holt frisch: die Sitzungsliste altert, und beim
+          // erneuten Öffnen soll der Token wieder verdeckt sein.
+          const res = await A.api("/einstellungen/inhalt");
+          if (!res.ok) return fail(await A.describeError(res));
+          body.innerHTML = await res.text();
+          A.bindSettings(body.querySelector("[data-settings]"));
+        } catch (err) {
+          // Netz weg, Dienst weg. Ein leeres Fenster sähe nach einem Fehler in
+          // der Seite aus statt nach einem im Weg dorthin.
+          fail(err.message);
+        }
+      }
+
+      document.addEventListener("click", (event) => {
+        const link = event.target.closest('a[href="/einstellungen"]');
+        // Ohne diese drei Bedingungen nähme das Fenster auch den Versuch weg,
+        // die Seite in einem neuen Tab zu öffnen — und genau dafür ist die
+        // Adresse ja noch da.
+        if (!link || inline || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        open();
+      });
+
+      dialog.addEventListener("click", (ev) => { if (ev.target === dialog) dialog.close(); });
+      /* Nach dem Schließen leeren. Sonst stünde beim nächsten Öffnen für einen
+         Wimpernschlag der alte Stand da — inklusive eines aufgedeckten Tokens,
+         den jemand längst wieder verdeckt hatte. */
+      dialog.addEventListener("close", () => body.replaceChildren());
+    })();
+    </script>
+  {% endif %}
 
   {% block scripts %}{% endblock %}
 </body>

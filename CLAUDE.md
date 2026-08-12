@@ -737,8 +737,39 @@ Die HTML-Seiten bleiben **Clients der eigenen API**, kein zweiter Schreibweg.
 Geändert hat sich nur der Ausweis: kein Token mehr im `localStorage`, das
 Cookie geht von selbst mit. Wer hier ein serverseitiges Formular-POST ergänzt,
 umgeht diese Naht. Der Server backt den Token nirgends ins HTML — auch nicht
-auf der Einstellungsseite, die ihn anzeigt: die holt ihn per `fetch` von
+in den Einstellungen, die ihn anzeigen: die holen ihn per `fetch` von
 `/api/me`, sobald jemand danach fragt (ein Test hängt daran).
+
+### Die Einstellungen sind ein Fenster
+
+Der Klick auf den eigenen Namen in der Navigation öffnet ein `<dialog>` **über
+der aktuellen Seite**, statt sie zu verlassen. Wer die Sprache umstellt oder
+seine Benutzer-ID vorliest, verliert damit nicht seinen Platz in der
+Buchungsliste.
+
+`/einstellungen` bleibt trotzdem als Seite bestehen — als Lesezeichenziel, als
+Ziel des Links und als Fassung ohne JavaScript. Beide Wege rendern **dasselbe
+Teilstück** (`_einstellungen.html`) mit demselben Kontext; das Fenster holt es
+sich beim Öffnen von `/einstellungen/inhalt`, also von einem Handler, der nur
+das Seitengerüst weglässt. Kein zweiter Lesepfad: die Alternative wäre gewesen,
+die Einstellungen in JS aus JSON zusammenzusetzen, und damit hätte jede
+Beschriftung dieser Seite eine zweite Fassung bekommen.
+
+Drei Dinge, die daran hängen:
+
+- **Nachgeladen, nicht mitgeliefert.** Das Fenster ist beim Ausliefern leer.
+  Sonst kostete die Sitzungsliste eine zusätzliche Abfrage auf *jeder* Seite,
+  und eine Liste offener Geräte, die seit dem Seitenaufbau veraltet, ist genau
+  die Auskunft, die man nicht veraltet haben will. Beim Schließen wird der
+  Inhalt verworfen — ein aufgedeckter Token soll beim nächsten Öffnen wieder
+  verdeckt sein.
+- **Keine `id` im Teilstück, nur `data-el` / `data-act`.** Das Markup landet
+  mitten in fremden Seiten, und `#msg` gibt es auf `/geteilt` bereits; ein
+  `getElementById("msg")` hätte dort die Meldungsbox jener Seite erwischt.
+  `App.bindSettings(root)` sucht deshalb alles **relativ zur Wurzel**.
+- **Das Verhalten steht in `base.html`**, nicht im Teilstück. Ein `<script>`
+  in nachgeladenem HTML wird beim Einhängen nicht ausgeführt — die Seite hätte
+  funktioniert und das Fenster wäre tot gewesen.
 
 **Belege liegen zusätzlich hinter dem Eigentümer.** Ein fremder Beleg ist 404,
 nicht 403 — eine 403 bestätigte, dass es ihn gibt, und ein Bon zeigt Uhrzeit,
@@ -1247,8 +1278,8 @@ Umleitungen, und ein Lesezeichen zeigte nach dem Sprachwechsel ins Leere.
 ### Die Sprache hängt am Konto
 
 `users.language` (Migration 0006, Text mit `server_default 'de'`, kein
-Postgres-Enum — dieselbe Regel wie bei den Statuswerten). Umgestellt wird unter
-`/einstellungen` über `POST /api/me/language`, angelegt wahlweise gleich mit
+Postgres-Enum — dieselbe Regel wie bei den Statuswerten). Umgestellt wird im
+Einstellungsfenster über `POST /api/me/language`, angelegt wahlweise gleich mit
 `python -m app.users add lucas --language es`.
 
 **Kein Cookie und keine Browsereinstellung**, mit genau zwei Ausnahmen: die

@@ -1,0 +1,141 @@
+{# Das eigene Konto — Benutzer-ID, Sprache, Token, Passwort, Sitzungen.
+
+   Steht als Teilstück da, weil es an **zwei** Orten erscheint: als Seite unter
+   `/einstellungen` und als Fenster über der Seite, auf der man gerade ist.
+   Beide holen dasselbe Markup vom selben Handler; eine zweite Fassung wäre der
+   Driftfall, den `_nav.html` schon einmal verhindert hat.
+
+   Deshalb steht hier **keine einzige `id`**. Das Teilstück landet mitten in
+   fremde Seiten, und `#msg` gibt es auf `/geteilt` bereits — ein
+   `getElementById` hätte dort die falsche Box erwischt und die Meldung an einer
+   Stelle angezeigt, an der niemand hinsieht. Alles läuft über
+   `data-el` / `data-act` und wird in `App.Einstellungen` (base.html) **relativ
+   zur Wurzel** gesucht.
+
+   `heading` ist `h1` auf der Seite und `h2` im Fenster: eine Seite hat eine
+   Überschrift erster Ordnung, ein Fenster in einer fremden Seite nicht. #}
+{% set heading = heading | default("h1") %}
+
+<div data-settings>
+  <{{ heading }}>{{ t('settings.title') }}</{{ heading }}>
+  <p class="sub">
+    {{ user.label }} · {{ t('settings.signed_in_as') }} <code>{{ user.handle }}</code>
+  </p>
+
+  {# ----------------------------------------------------------------- ID #}
+  <fieldset>
+    <legend>{{ t('settings.public_id') }}</legend>
+    <p class="hint" style="margin-bottom:.6rem">{{ t('settings.public_id_hint') }}</p>
+    <div class="idrow">
+      <code class="bigid" data-el="public-id">{{ user.public_id }}</code>
+      <button type="button" class="ghost" data-act="copy-id">{{ t('common.copy') }}</button>
+    </div>
+  </fieldset>
+
+  {# ------------------------------------------------------------- Sprache #}
+  {#  Die Sprache hängt am Konto und nicht am Browser: sie soll dieselbe sein,
+      egal ob jemand am Telefon oder am Rechner sitzt. Gespeichert wird über
+      dieselbe API wie alles andere hier — kein serverseitiges Formular-POST,
+      das wäre der zweite Schreibweg, den CLAUDE.md ausschließt. #}
+  <fieldset>
+    <legend>{{ t('settings.language') }}</legend>
+    <p class="hint" style="margin-bottom:.6rem">{{ t('settings.language_hint') }}</p>
+    <div class="idrow">
+      <select data-el="language" style="flex:1; min-width:12rem">
+        {% for code, label in languages %}
+          <option value="{{ code }}" {% if code == lang %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button type="button" class="ghost" data-act="save-language">
+        {{ t('settings.language_submit') }}
+      </button>
+    </div>
+  </fieldset>
+
+  {# -------------------------------------------------------------- Token #}
+  <fieldset>
+    <legend>{{ t('settings.token') }}</legend>
+    <p class="hint" style="margin-bottom:.6rem">{{ t('settings.token_hint_html') | safe }}</p>
+
+    <div class="idrow">
+      <code class="token" data-el="token" data-hidden="1">••••••••••••••••••••••••</code>
+      {# Beide Beschriftungen hängen als data-Attribut am Knopf, statt im
+         JS-Katalog zu stehen: sie gehören zu dieser einen Schaltfläche, und so
+         steht der Text dort, wo er auch gerendert wird. #}
+      <button type="button" class="ghost" data-act="reveal"
+              data-show="{{ t('settings.reveal') }}"
+              data-hide="{{ t('settings.hide') }}">{{ t('settings.reveal') }}</button>
+      <button type="button" class="ghost" data-act="copy-token" hidden>{{ t('common.copy') }}</button>
+    </div>
+    <p class="hint">
+      {{ t('settings.token_created', date=user.api_token_created_at | datum) }}
+    </p>
+
+    <details class="danger">
+      <summary>{{ t('settings.rotate_summary') }}</summary>
+      <p class="hint">{{ t('settings.rotate_hint_html') | safe }}</p>
+      <button type="button" class="ghost warn" data-act="rotate">
+        {{ t('settings.rotate_button') }}
+      </button>
+    </details>
+  </fieldset>
+
+  {# ----------------------------------------------------------- Passwort #}
+  <fieldset>
+    <legend>{{ t('settings.password') }}</legend>
+    {% if not has_password %}
+      <p class="msg err" style="margin-top:0">
+        {{ t('settings.no_password_html', handle=user.handle) | safe }}
+      </p>
+    {% endif %}
+    <form data-el="pw-form">
+      <label>
+        {{ t('settings.password_current') }}
+        <input data-el="pw-current" type="password" autocomplete="current-password" required>
+      </label>
+      <label>
+        {{ t('settings.password_new') }} <span class="hint">{{ t('settings.password_min') }}</span>
+        <input data-el="pw-new" type="password" autocomplete="new-password"
+               minlength="8" required>
+      </label>
+      <button type="submit" class="ghost">{{ t('settings.password_submit') }}</button>
+    </form>
+  </fieldset>
+
+  {# --------------------------------------------------------- Sitzungen #}
+  <fieldset>
+    <legend>{{ t('settings.devices') }}</legend>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>{{ t('settings.device') }}</th>
+            <th>{{ t('settings.last_seen') }}</th>
+            <th>{{ t('settings.expires') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row, current in sessions %}
+            <tr>
+              <td>
+                {{ row.user_agent or t('settings.device_unknown') }}
+                {% if current %}<span class="tag">{{ t('settings.this_session') }}</span>{% endif %}
+              </td>
+              <td class="date">{{ row.last_seen_at | zeitpunkt }} UTC</td>
+              <td class="date">{{ row.expires_at | datum }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="row" style="margin-top:1rem">
+      <button type="button" class="ghost" data-act="logout">{{ t('settings.logout') }}</button>
+      <button type="button" class="ghost warn" data-act="logout-all">
+        {{ t('settings.logout_all') }}
+      </button>
+    </div>
+  </fieldset>
+
+  <div data-el="msg" hidden></div>
+</div>

@@ -341,6 +341,32 @@ async def geteilt(
     )
 
 
+async def _einstellungen_context(
+    request: Request, session: SessionDep, user: User, **extra: object
+) -> dict[str, object]:
+    """Der Kontext der Einstellungen — für die Seite und für das Fenster.
+
+    Beide Wege rendern dasselbe Teilstück und brauchen deshalb dieselben Daten.
+    Sie hier einmal zu bauen ist der Grund, warum das Fenster nicht irgendwann
+    eine Sitzungsliste zeigt, die anders zustande kommt als die auf der Seite.
+    """
+    rows = await session_service.list_for(session, user)
+    raw = request.cookies.get(session_service.COOKIE_NAME)
+
+    return _context(
+        request,
+        user,
+        "einstellungen",
+        sessions=[(row, session_service.is_current(row, raw)) for row in rows],
+        # Als Boolean, nicht als Hash-Vergleich im Template: der Hash hat
+        # in der Präsentationsschicht nichts verloren, auch nicht zum
+        # Vergleichen.
+        has_password=user.password_hash != UNUSABLE_PASSWORD,
+        languages=[(code, i18n.LANGUAGE_LABELS[code]) for code in i18n.LANGUAGES],
+        **extra,
+    )
+
+
 @router.get(
     "/einstellungen",
     response_class=HTMLResponse,
@@ -352,6 +378,10 @@ async def einstellungen(
 ) -> HTMLResponse:
     """Die Einstellungsseite.
 
+    Der übliche Weg dorthin ist das Fenster über der aktuellen Seite; diese
+    Adresse bleibt als Lesezeichenziel und als Fassung, die auch ohne
+    JavaScript funktioniert.
+
     Der API-Token wird **nicht** ins Markup gerendert, obwohl die Seite hinter
     der Anmeldung liegt. Er kommt per ``fetch`` von ``/api/me``, sobald man
     „anzeigen" drückt. Zwei Gründe: er steht damit nicht im Quelltext der
@@ -361,23 +391,38 @@ async def einstellungen(
     Die **Benutzer-ID** steht dagegen direkt da — sie ist zum Weitergeben
     gedacht und kein Geheimnis.
     """
-    rows = await session_service.list_for(session, user)
-    raw = request.cookies.get(session_service.COOKIE_NAME)
-
     return templates.TemplateResponse(
         request=request,
         name="einstellungen.html",
-        context=_context(
-            request,
-            user,
-            "einstellungen",
-            sessions=[(row, session_service.is_current(row, raw)) for row in rows],
-            # Als Boolean, nicht als Hash-Vergleich im Template: der Hash hat
-            # in der Präsentationsschicht nichts verloren, auch nicht zum
-            # Vergleichen.
-            has_password=user.password_hash != UNUSABLE_PASSWORD,
-            languages=[(code, i18n.LANGUAGE_LABELS[code]) for code in i18n.LANGUAGES],
-        ),
+        context=await _einstellungen_context(request, session, user),
+    )
+
+
+@router.get(
+    "/einstellungen/inhalt",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    summary="Die Einstellungen ohne Seitengerüst, für das Fenster",
+)
+async def einstellungen_inhalt(
+    request: Request, session: SessionDep, user: CurrentWebUser
+) -> HTMLResponse:
+    """Dasselbe Teilstück ohne ``base.html``, für das Fenster in jeder Seite.
+
+    Das ist **kein zweiter Lesepfad**: es rendert dieselbe Vorlage mit
+    demselben Kontext wie die Seite, nur ohne Gerüst drumherum. Formatierung
+    von Geld, Datum und Sprache bleibt damit im Template, wo sie laut
+    Konvention hingehört — die Alternative wäre gewesen, die Einstellungen in
+    JS aus JSON zusammenzusetzen, und damit hätte jede Beschriftung dieser
+    Seite eine zweite Fassung bekommen.
+
+    Die Überschrift ist hier ``h2``: das Teilstück hängt im Fenster in einer
+    fremden Seite, die ihre eigene ``h1`` schon hat.
+    """
+    return templates.TemplateResponse(
+        request=request,
+        name="_einstellungen.html",
+        context=await _einstellungen_context(request, session, user, heading="h2"),
     )
 
 

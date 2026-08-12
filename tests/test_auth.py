@@ -62,7 +62,17 @@ async def test_anmeldeseite_ist_offen(client: AsyncClient) -> None:
     assert "text/html" in response.headers["content-type"]
 
 
-WEB_ROUTES = ["/", "/buchungen", "/neu", "/pruefen", "/geteilt", "/einstellungen"]
+WEB_ROUTES = [
+    "/",
+    "/buchungen",
+    "/neu",
+    "/pruefen",
+    "/geteilt",
+    "/einstellungen",
+    # Das Teilstück für das Einstellungsfenster. Es liefert Benutzer-ID und
+    # Sitzungsliste aus und hängt deshalb an derselben Prüfung wie die Seite.
+    "/einstellungen/inhalt",
+]
 
 
 @pytest.mark.parametrize("path", WEB_ROUTES)
@@ -152,3 +162,52 @@ async def test_app_helfer_stehen_vor_ihrer_benutzung(
     assert html.find("window.App") == definition, (
         f"{path}: window.App wird vor der Definition angefasst"
     )
+
+
+# --------------------------------------------------------------------------- #
+# Einstellungen als Fenster
+# --------------------------------------------------------------------------- #
+
+
+async def test_einstellungsfenster_liegt_auf_jeder_seite(web_client: AsyncClient) -> None:
+    """Das Fenster gehört zu base.html, nicht zu einer einzelnen Seite.
+
+    Es ist beim Ausliefern leer — der Inhalt kommt erst beim Öffnen.
+    """
+    for path in ["/", "/buchungen", "/geteilt"]:
+        page = (await web_client.get(path)).text
+        assert '<dialog id="einstellungen"' in page, path
+        # Die Sitzungsliste steckt ausdrücklich *nicht* im Markup jeder Seite.
+        # Geprüft wird das Element, nicht der Name: der steht in base.html auch
+        # in einem JS-Kommentar, und der ist kein Markup.
+        assert "<div data-settings>" not in page, path
+
+
+async def test_teilstueck_kommt_ohne_seitengeruest(web_client: AsyncClient) -> None:
+    res = await web_client.get("/einstellungen/inhalt")
+
+    assert res.status_code == 200
+    assert "text/html" in res.headers["content-type"]
+    assert "<html" not in res.text
+    assert "data-settings" in res.text
+    # Im Fenster ist die Überschrift eine Ebene tiefer: die Seite darum herum
+    # hat ihre h1 schon.
+    assert "<h2>" in res.text
+    assert "<h1>" not in res.text
+
+
+async def test_teilstueck_und_seite_zeigen_dasselbe(web_client: AsyncClient) -> None:
+    """Eine Fassung des Markups, zwei Wege dorthin.
+
+    Beide müssen die Benutzer-ID zeigen und beide den Token verschweigen — er
+    wird erst auf Klick von /api/me geholt.
+    """
+    me = (await web_client.get("/api/me", headers=AUTH)).json()
+
+    seite = (await web_client.get("/einstellungen")).text
+    fenster = (await web_client.get("/einstellungen/inhalt")).text
+
+    for markup in (seite, fenster):
+        assert me["public_id"] in markup
+        assert me["api_token"] not in markup
+        assert 'data-act="reveal"' in markup
