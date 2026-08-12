@@ -535,7 +535,7 @@ class TestSeite:
         neu = zahlarten((await web_client.get("/neu")).text, "payment_method")
 
         assert abos == neu
-        assert "Lastschrift" in abos, "das ist die Zahlart, die ein Abo meistens hat"
+        assert "direct_debit" in abos, "das ist die Zahlart, die ein Abo meistens hat"
 
     async def test_leere_seite_sagt_es(self, web_client) -> None:
         body = (await web_client.get("/abos")).text

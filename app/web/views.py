@@ -39,6 +39,7 @@ from app.money import format_cents, format_percent, format_qty
 from app.services import aliases as alias_service
 from app.services import categories as category_service
 from app.services import ledger as ledger_service
+from app.services import payment_methods as payment_service
 from app.services import receipts as receipt_service
 from app.services import reporting as reporting_service
 from app.services import sessions as session_service
@@ -83,6 +84,18 @@ def _pct(ctx: dict[str, object], share: object) -> str:
 
 
 @pass_context
+def _zahlart(ctx: dict[str, object], value: object, empty: str = "—") -> str:
+    """Schlüssel → Beschriftung. Unbekanntes geht roh durch.
+
+    Der Filter ist der einzige Weg, auf dem ``payment_method`` in eine Seite
+    kommt. Ein ``{{ t('payment.' ~ key) }}`` im Template hätte dasselbe getan
+    und wäre an ``tests/test_i18n.py`` vorbeigelaufen: der Schlüssel-Scanner
+    dort sieht nur literale Strings.
+    """
+    return payment_service.label(value if isinstance(value, str) else None, _lang(ctx), empty)
+
+
+@pass_context
 def _date(ctx: dict[str, object], value: object) -> str:
     return i18n.format_date(value, _lang(ctx))  # type: ignore[arg-type]
 
@@ -100,7 +113,14 @@ templates.env.filters["pct"] = _pct
 # jeder einzelnen Stelle.
 templates.env.filters["datum"] = _date
 templates.env.filters["zeitpunkt"] = _datetime
+templates.env.filters["zahlart"] = _zahlart
 templates.env.globals["t"] = _t
+# Die Zahlartenliste als Global statt als Kontextwert: sie hängt an keinem
+# Benutzer und an keiner Abfrage, und _zahlarten.html wird von vier Seiten
+# eingebunden — vier Handler, die sie mitgeben müssten, wären vier Stellen,
+# an denen sie fehlen kann.
+templates.env.globals["ZAHLARTEN"] = payment_service.PAYMENT_METHODS
+templates.env.globals["ZAHLARTEN_BELEG"] = payment_service.RECEIPT_PAYMENT_METHODS
 
 router = APIRouter(tags=["public"])
 
@@ -313,8 +333,13 @@ async def buchungen(
     """Eigene Buchungen **und** übernommene Anteile, in einer Liste.
 
     Die Zeilen kommen fertig aus ``app/services/ledger.py`` — mit dem Betrag,
-    der auf den Betrachter entfällt, und den Elementen, die ihn angehen. Die
-    Seite entscheidet nichts davon selbst; sie zeigt an.
+    der auf den Betrachter entfällt, den Elementen, die ihn angehen, und der
+    Auskunft, was sich an einer Zeile ändern lässt. Die Seite entscheidet
+    nichts davon selbst; sie zeigt an.
+
+    Das Kategorienvokabular ist für den Bearbeiten-Dialog dabei — dieselbe
+    Liste wie auf ``/neu``, damit eine Korrektur nicht in einem zweiten,
+    ärmeren Vorschlagsfeld landet.
     """
     return templates.TemplateResponse(
         request=request,
@@ -325,6 +350,7 @@ async def buchungen(
             "buchungen",
             rows=await ledger_service.recent_rows(session, user.id, limit=INDEX_LIMIT),
             recent_counterparts=await share_service.recent_counterparts(session, user.id),
+            transaction_categories=await category_service.transaction_categories(session),
         ),
     )
 

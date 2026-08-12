@@ -31,7 +31,8 @@
         <label>
           {{ t('common.payment_method') }}
           {# Die Liste steht in _zahlarten.html, weil /abos dieselbe braucht.
-             Die Werte bleiben unübersetzt — Begründung dort. #}
+             Gespeichert wird der Schlüssel, angezeigt die Übersetzung —
+             Begründung dort. #}
           <select id="payment_method" required>
             {% include "_zahlarten.html" %}
           </select>

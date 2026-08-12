@@ -40,6 +40,15 @@ MESSAGES: dict[str, str] = {
     "common.group": "Grupo de productos",
     "common.payment_method": "Forma de pago",
     "common.source": "Origen",
+    # Formas de pago: los únicos *valores* de la base de datos que se traducen.
+    # Vienen de una lista cerrada del formulario, no de un teclado; véase
+    # app/services/payment_methods.py. «girocard» es un nombre de producto.
+    "payment.girocard": "girocard",
+    "payment.cash": "Efectivo",
+    "payment.credit_card": "Tarjeta de crédito",
+    "payment.paypal": "PayPal",
+    "payment.transfer": "Transferencia",
+    "payment.direct_debit": "Domiciliación",
     "common.qty": "Cantidad",
     "common.unit": "Unitario",
     "common.total": "Total",
@@ -96,8 +105,18 @@ MESSAGES: dict[str, str] = {
     "transactions.shared_with": "Compartido con {name}: {amount}",
     "transactions.empty": "Todavía no hay nada —",
     "transactions.empty_link": "añade algo ahora",
+    "transactions.edit": "editar",
     "items.count.one": "{count} elemento",
     "items.count.other": "{count} elementos",
+    # ------------------------------------------------------- Editar un apunte
+    "edit.title": "Editar movimiento",
+    "edit.submit": "Guardar",
+    "edit.amount_label": "Importe",
+    "edit.amount_hint": "Sin signo — gasto o ingreso se elige al lado.",
+    "edit.delete_legend": "Borrar movimiento",
+    "edit.delete_start": "Borrar …",
+    "edit.delete_confirm": "Borrar definitivamente",
+    "edit.delete_cancel": "Mejor no",
     # --------------------------------------------------------------- Revisar
     "review.title": "Revisar",
     "review.subtitle.one": (
@@ -482,6 +501,23 @@ MESSAGES: dict[str, str] = {
     "error.share_no_items": "Sin ningún elemento no hay nada que compartir",
     "error.share_item_unknown": "Un elemento elegido no pertenece a este movimiento",
     "error.share_duplicate": "Este movimiento ya está compartido con esta persona",
+    "error.edit_settled_share": (
+        "Este movimiento tiene una parte ya saldada — hubo dinero de por "
+        "medio, así que queda como está"
+    ),
+    "error.edit_amount_open_share": (
+        "El importe y la moneda no se tocan mientras haya una parte "
+        "compartida. Retira lo compartido, corrige y vuelve a compartir"
+    ),
+    "error.edit_amount_line_items": (
+        "El importe y la moneda no se tocan mientras haya elementos — si no, "
+        "la suma de los elementos ya no cuadraría"
+    ),
+    "error.delete_subscription": (
+        "Un apunte de suscripción volvería al abrir la siguiente página, "
+        "porque los vencimientos se deducen. Pon una fecha de fin en la "
+        "suscripción"
+    ),
     "error.classifier_unavailable": (
         "No hay ANTHROPIC_API_KEY — la clasificación está desactivada."
     ),
@@ -540,6 +576,41 @@ MESSAGES: dict[str, str] = {
     "js.subs_blocked_attachment": "tiene un recibo adjunto",
     "js.share_needs_items": "Elige al menos un elemento.",
     "js.share_needs_id": "Escribe el ID de usuario de la otra persona.",
+    "js.edit_saved": "Guardado.",
+    "js.edit_failed": "No se pudo guardar",
+    "js.edit_nothing": "No has cambiado nada.",
+    "js.edit_needs_merchant": "El comercio y la forma de pago no pueden estar vacíos.",
+    "js.edit_locked_settled": (
+        "Este movimiento tiene una parte ya saldada — hubo dinero de por "
+        "medio, así que queda como está."
+    ),
+    "js.edit_amount_locked_share": (
+        "El importe y la moneda no se tocan mientras haya una parte "
+        "compartida: la parte está guardada como cifra y no se movería con "
+        "ella. Retira lo compartido, corrige y vuelve a compartir."
+    ),
+    "js.edit_amount_locked_items": (
+        "El importe y la moneda no se tocan mientras haya elementos — si no, "
+        "la suma de los elementos ya no cuadraría."
+    ),
+    "js.del_intro": "Borrar {amount}. Esto quita además:",
+    "js.del_only_row": "Borrar {amount}. No hay nada más colgando de ello.",
+    "js.del_items.one": "1 elemento",
+    "js.del_items.other": "{count} elementos",
+    "js.del_shares": "lo compartido con {names} — allí la fila desaparece",
+    "js.del_receipts.one": "1 recibo vuelve a /pruefen como no contabilizado",
+    "js.del_receipts.other": "{count} recibos vuelven a /pruefen como no contabilizados",
+    "js.del_receipts_purged.one": "1 de ellos sin imagen — ya estaba retirada",
+    "js.del_receipts_purged.other": "{count} de ellos sin imagen — ya estaban retiradas",
+    "js.del_blocked_settled_share": (
+        "No se puede borrar: hay una parte saldada, hubo dinero de por medio."
+    ),
+    "js.del_blocked_subscription": (
+        "No se puede borrar: es un apunte de suscripción. Volvería al abrir la "
+        "siguiente página — pon una fecha de fin en la suscripción."
+    ),
+    "js.del_preview_failed": "No se pudo cargar la vista previa",
+    "js.del_failed": "No se pudo borrar",
     "js.transaction": "Movimiento",
     "js.copied": "{label} copiado.",
     "js.copy_failed": "No se ha podido copiar {label} — selecciónalo a mano.",

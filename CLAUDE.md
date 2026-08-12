@@ -247,9 +247,10 @@ steht in Python. Zwei Konsequenzen für die Schlüssel dort, beide erzwungen dur
 - **ganze Wörter.** Dieselbe Regel wie bei den Stoppwörtern im Zeilenparser:
   als Präfix schluckt `dm` jedes „Edmund" und `jet` jedes „Jetzt".
 
-Nachträglich änderbar ist die Kategorie nicht — es gibt überhaupt keinen
-Änderungsweg für Buchungen. Wer einen bräuchte, baut `PATCH /api/expenses/{id}`
-und muss dann entscheiden, wie die offene Startseite an einen Token kommt.
+Nachträglich änderbar ist die Kategorie seit August 2026 — über den
+Bearbeiten-Dialog der Buchungsliste, siehe „Buchungen ändern und löschen". Am
+Vokabular ändert das nichts: es bleibt Freitext mit `datalist`, und eine
+Kategorienverwaltung entsteht daraus nicht.
 
 ## Wörterbuch
 
@@ -894,6 +895,104 @@ und der gespeicherte Betrag ist die Quelle, nicht eine nachgerechnete Zahl.
 Ist geteilt worden, kommt daneben eine zweite Spalte „Mein Anteil"; sie steht
 **nur** dann da, sonst wäre es eine Spalte mit denselben Zahlen.
 
+## Buchungen ändern und löschen
+
+Seit August 2026 lässt sich eine Buchung korrigieren und entfernen — über den
+Knopf „bearbeiten" an jeder eigenen Zeile, `PATCH` und `DELETE` auf
+`/api/expenses/{id}`. Das Löschen sitzt im selben Fenster, unter einer
+Trennlinie und hinter einer Vorschau.
+
+**Das widerspricht dem „abgeschlossenen Datensatz" nicht.** Was dieser Satz an
+drei Stellen schützt — `line_items.category` kopiert statt verweist,
+`expense_shares.amount_cents` speichert die Zahl statt der Regel, eine
+Abo-Änderung lässt erzeugte Buchungen stehen —, ist immer dasselbe: die
+Änderung als **Nebenwirkung** von etwas anderem. Ein Mensch, der seinen eigenen
+Tippfehler korrigiert, ist die bewusste Aktion, die im Wörterbuch-Kapitel
+ausdrücklich offengelassen ist. Das frühere Hindernis („wie kommt die offene
+Startseite an einen Token") ist mit der Anmeldung weggefallen.
+
+### Was geändert werden darf
+
+| | änderbar | Bremse |
+| ----------------------- | ---------- | ---------------------------------- |
+| Datum, Händler, Kategorie, Zahlart, Notiz | immer | ausgeglichener Anteil |
+| Betrag, Währung         | nur an einer **einfachen** Buchung | Anteil oder Elemente |
+| Elemente                | gar nicht  | — |
+| Eigentümer, Herkunft, Status | gar nicht | stehen nicht im Schema |
+
+Vier Bremsen, alle in `app/services/expenses.py` und alle mit Test:
+
+1. **Ein ausgeglichener Anteil sperrt alles** (`settled_at`). Dort ist echtes
+   Geld geflossen — dieselbe Grenze, die `subscriptions._block_reason` zieht.
+2. **Ein offener Anteil sperrt Betrag und Währung.** Der Anteil ist bewusst
+   eine gespeicherte Zahl und keine abgeleitete (siehe „Der Betrag wird
+   gespeichert, nicht die Regel"); er wanderte also nicht mit, und die Zeile
+   zeigte zwei Zahlen, von denen keine erkennbar die gemeinte ist. Wer
+   korrigieren muss, nimmt die Teilung zurück und teilt neu.
+3. **Elemente sperren Betrag und Währung.** Es gibt keinen Änderungsweg für
+   `line_items`, und die Summenklammer `sum(line_items) == amount_cents` bliebe
+   sonst bei jeder Betragskorrektur zurück. Eine Buchung mit Elementen ist ein
+   geprüfter Beleg; ihn umzuschreiben ist Sache der Prüfseite.
+4. **Eine Abo-Buchung ist nicht löschbar.** Das ist die unauffälligste und
+   deshalb die wichtigste: offene Fälligkeiten sind die Differenz aus
+   `due_dates()` und den vorhandenen `external_id`-Werten, eine gelöschte Zeile
+   ist damit wieder *offen* und wird beim nächsten Seitenaufruf neu gebucht.
+   Löschen wäre schlicht wirkungslos. Der Weg dafür ist `ends_on` am Abo, und
+   nur der räumt auch die Regel dahinter weg.
+
+Der **Eigentümer** steht deshalb nicht in `ExpenseUpdate`:
+`expense_shares.owner_id` spiegelt ihn, und die Salden laufen über diese Spalte
+statt über einen Join. Ein Änderungsweg, der ihn verschöbe, ließe beide
+auseinanderlaufen — der Kommentar am Modell sagt das an Ort und Stelle.
+
+`ExpenseUpdate` liest `model_fields_set`: **nicht mitgeschickt heißt
+unverändert.** Kategorie und Notiz lassen sich ausdrücklich auf `null` setzen,
+also leeren; Händler, Zahlart, Datum, Betrag und Währung nicht — ein Validator
+weist `null` dort ab. Ohne diese Unterscheidung wäre „Feld weggelassen" von
+„Feld auf null" nicht zu trennen, und eine Korrektur an der Notiz löschte den
+Händler mit.
+
+### Löschen zeigt vorher, was verschwindet
+
+`POST /api/expenses/{id}/delete/preview` ändert nichts und zählt auf: Elemente,
+Gegenparts, Belege. Dieselbe Bauart wie `POST …/end/preview` beim rückwirkenden
+Kündigen — die Zahl steht vor dem Klick auf dem Schirm.
+
+- **Elemente und Anteile gehen mit** (`delete-orphan`). Beim Gegenpart
+  verschwindet die Zeile ersatzlos; das ist keine neue Eigenschaft, sondern
+  genau das, was schon beim Zurücknehmen einer Teilung passiert — die Zeile
+  drüben ist eine Ableitung, kein zweiter Datensatz.
+- **Der Beleg geht nicht mit.** `attachments.transaction_id` ist
+  `ON DELETE SET NULL`, `ocr_raw` und `sha256` sind dauerhaft. Er kehrt als
+  ungebucht nach `/pruefen` zurück, und sein Status geht dabei auf
+  `needs_review` zurück. Das ist kein Schönheitsschritt: löschbar ist in der
+  Retention ausschließlich `done`, und ohne den Rückschritt wäre der Beleg
+  ungebucht und trotzdem zum Wegräumen freigegeben — womöglich weg, bevor
+  jemand ihn erneut prüfen kann. Die Vorschau sagt außerdem, bei wie vielen das
+  Bild schon geräumt ist.
+
+### Die Sperren kommen vom Server
+
+`LedgerRow.edit_block` / `.amount_block` / `.delete_block` reichen sie fertig
+ins Markup, als `data-`Attribute am Knopf. Der Dialog stellt sie nur dar. Eine
+zweite Fassung der Regeln in JS wäre derselbe Driftfall, gegen den hier schon
+`normalize()` und die Vorverarbeitung abgesichert sind — und die Fassung, die
+zählt, sitzt ohnehin am Endpunkt: was durchrutscht, fängt die 409 ab.
+
+Zwei Kleinigkeiten, die daran hängen:
+
+- **Der Knopf steht an jeder eigenen Zeile, auch an einer gesperrten.** Der
+  Dialog sagt dann, *warum* ein Feld feststeht. Ein fehlender Knopf sagt gar
+  nichts, und die häufigste Frage wäre „warum kann ich das hier nicht ändern".
+- **Das Datumsfeld zeigt UTC**, nicht Ortszeit. Die Zeile dahinter zeigt UTC,
+  die Fußzeile sagt es. `/neu` hält das anders, und das ist kein Widerspruch:
+  dort tippt ein Mensch ein, *wann* etwas war, hier korrigiert er einen
+  gespeicherten Wert, den er gerade gesehen hat.
+
+Nicht gebaut und bewusst offen: **eine Historie und ein Papierkorb.** Beides
+wäre ein dritter Zustand zwischen „Buchung" und „weg" — dasselbe Muster, das
+beim Zeilenparser und beim `localStorage`-Entwurf schon abgelehnt ist.
+
 ## Geteilte Kosten
 
 Eine Buchung mit jemandem teilen, ohne dass sie ihm gehört. `/geteilt` zeigt
@@ -1463,11 +1562,11 @@ diesem Host soll nichts gebaut werden müssen, damit die Seite läuft.
 ### Übersetzt wird die Oberfläche, nicht die Daten
 
 Die wichtigste Grenze in diesem Kapitel. Kategorien (`Lebensmittel`),
-Warengruppen (`Käse`), Zahlarten (`girocard`) und Händlernamen stehen als
-**Freitext in der Datenbank** — teils in Tabellen, die sich alle Benutzer
-teilen. Sie zu übersetzen hieße, dass derselbe Einkauf je nach eingestellter
-Sprache in zwei verschiedene Ringsegmente fällt und das Wörterbuch zwei
-Einträge für denselben Artikel bekommt.
+Warengruppen (`Käse`) und Händlernamen stehen als **Freitext in der
+Datenbank** — teils in Tabellen, die sich alle Benutzer teilen. Sie zu
+übersetzen hieße, dass derselbe Einkauf je nach eingestellter Sprache in zwei
+verschiedene Ringsegmente fällt und das Wörterbuch zwei Einträge für denselben
+Artikel bekommt.
 
 Deshalb bleiben auch die **Beispiele in Platzhaltern** (`Käse`,
 `BADEJUNGE SCH.`, `Lebensmittel`) in allen Sprachen gleich: ein übersetztes
@@ -1475,9 +1574,64 @@ Beispiel lädt dazu ein, dasselbe Fach ein zweites Mal unter anderem Namen
 anzulegen. Übersetzt sind nur die Eimer, die die Auswertung *selbst* erfindet —
 „ohne Warengruppe", „Sonstiges", „nicht zugeordnet".
 
+**Die Zahlart ist die eine Ausnahme, und sie bestätigt die Regel.** Sie stand
+bis August 2026 mit auf der Liste oben. Der Unterschied zu den anderen drei:
+sie tippt niemand. Sie kommt aus einem `<select>` mit sechs Werten, die diese
+App selbst erfunden hat — damit ist sie dieselbe Sorte Text wie „Sonstiges"
+und nicht dieselbe wie `Käse`. Die Trennlinie verläuft also nicht zwischen
+Oberfläche und Datenbank, sondern zwischen **was ein Mensch eingetippt hat**
+und **was die App vorgegeben hat**. Details im nächsten Abschnitt.
+
 Aus demselben Grund bleiben die **Adressen deutsch** (`/neu`, `/pruefen`,
 `/geteilt`). Sie sind kein Text: übersetzt bräuchte jede Seite drei davon plus
 Umleitungen, und ein Lesezeichen zeigte nach dem Sprachwechsel ins Leere.
+
+### Zahlarten: Schlüssel in der Spalte, Etikett im Katalog
+
+Seit Migration 0009 steht in `transactions.payment_method` und
+`subscriptions.payment_method` ein **Schlüssel** (`cash`, `direct_debit`), und
+was der Mensch liest, kommt aus `payment.<schlüssel>` im Katalog. Das
+Vokabular steht in `app/services/payment_methods.py`.
+
+`girocard` bleibt in allen drei Sprachen `girocard` — Produktname, keine
+Beschriftung, dieselbe Zurückhaltung wie bei den Adressen.
+
+Vier Dinge, die daran hängen:
+
+- **Die Spalte bleibt Freitext.** Kein Enum, kein CHECK, keine 422 auf einen
+  unbekannten Wert: über die API schreiben Shortcuts und `curl`, und eine
+  Sperre für einen Nebenschauplatz wäre teurer als ein fremder Wert in der
+  Liste. Beim Lesen ist `label()` deshalb nachsichtig und reicht Unbekanntes
+  **roh** durch. Tolerant beim Lesen, eng beim Schreiben aus dem Formular —
+  dieselbe Aufteilung wie bei `i18n.normalize()`.
+- **`canonical()` sitzt an der API-Grenze**, in den Pydantic-Schemas, wo auch
+  Euro zu Cent werden. Es hebt die sechs deutschen Beschriftungen von vor 0009
+  auf ihren Schlüssel (`Bargeld` → `cash`, groß/klein egal) und lässt alles
+  andere stehen. Ohne diesen Rückweg schriebe jeder Shortcut, der gegen die
+  alte Oberfläche gebaut wurde, ab sofort einen zweiten Wert für dieselbe
+  Karte, und die Buchungsliste zeigte zwei Zahlarten, wo eine gemeint ist.
+- **Die Liste steht an einem Ort** (`_zahlarten.html`, eingebunden von `/neu`,
+  `/pruefen`, `/abos` und dem Bearbeiten-Dialog). Dass die Prüfseite kein
+  „Überweisung" anbietet — zu einer Überweisung gibt es selten einen Bon —,
+  ist eine Aussage über die Seite und steht deshalb als
+  `RECEIPT_PAYMENT_METHODS` im Service, nicht als zweite Liste im Template.
+- **Der Bearbeiten-Dialog ist jetzt ein `<select>`.** Er war ein Textfeld mit
+  `datalist`, damit ein Freitextwert aus der API nicht beim ersten Speichern
+  still umgeschrieben wird. Mit Schlüsseln in der Spalte geht das nicht mehr:
+  das Feld zeigte den rohen `cash`. Der Ausweg ist derselbe wie im
+  Abo-Formular — ein unbekannter Wert wird als eigene Option vorn angehängt
+  und bleibt damit sichtbar und unverändert.
+
+Angezeigt wird ausschließlich über den Jinja-Filter `zahlart`. Ein
+`t('payment.' ~ key)` im Template hätte dasselbe getan und wäre am
+Schlüssel-Scanner in `tests/test_i18n.py` vorbeigelaufen, der nur literale
+Strings sieht; `tests/test_zahlarten.py` prüft die Vollständigkeit deshalb
+selbst.
+
+**Die Kategorie folgt bewusst nicht.** Sie ist Freitext mit `datalist`, und die
+Auswertung gruppiert nach dem Namen — eine halb übersetzte Liste ergäbe zwei
+Ringsegmente für dasselbe Fach. Übersetzbar wäre sie erst mit einer stabilen
+Identität, und das ist die Kategorienverwaltung unter „Bewusst nicht gebaut".
 
 ### Die Sprache hängt am Konto
 

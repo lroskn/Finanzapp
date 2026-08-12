@@ -39,6 +39,17 @@ MESSAGES: dict[str, str] = {
     "common.group": "Warengruppe",
     "common.payment_method": "Zahlart",
     "common.source": "Quelle",
+    # Zahlarten. Die einzigen *Werte* aus der Datenbank, die übersetzt werden —
+    # sie stammen aus einer geschlossenen Liste im Formular und nicht aus einer
+    # Tastatur, siehe app/services/payment_methods.py. In der Spalte steht seit
+    # Migration 0009 der Schlüssel, hier steht das Etikett dazu.
+    # „girocard" bleibt überall girocard: Produktname, keine Beschriftung.
+    "payment.girocard": "girocard",
+    "payment.cash": "Bargeld",
+    "payment.credit_card": "Kreditkarte",
+    "payment.paypal": "PayPal",
+    "payment.transfer": "Überweisung",
+    "payment.direct_debit": "Lastschrift",
     "common.qty": "Menge",
     "common.unit": "Einzel",
     "common.total": "Summe",
@@ -92,8 +103,18 @@ MESSAGES: dict[str, str] = {
     "transactions.shared_with": "Mit {name} geteilt: {amount}",
     "transactions.empty": "Noch nichts da —",
     "transactions.empty_link": "jetzt etwas erfassen",
+    "transactions.edit": "bearbeiten",
     "items.count.one": "{count} Element",
     "items.count.other": "{count} Elemente",
+    # ------------------------------------------------------- Buchung ändern
+    "edit.title": "Buchung bearbeiten",
+    "edit.submit": "Speichern",
+    "edit.amount_label": "Betrag",
+    "edit.amount_hint": "Ohne Vorzeichen — Ausgabe oder Einnahme steht daneben.",
+    "edit.delete_legend": "Buchung löschen",
+    "edit.delete_start": "Löschen …",
+    "edit.delete_confirm": "Endgültig löschen",
+    "edit.delete_cancel": "Doch nicht",
     # -------------------------------------------------------------- Prüfen
     "review.title": "Prüfen",
     "review.subtitle.one": (
@@ -484,6 +505,22 @@ MESSAGES: dict[str, str] = {
     "error.share_no_items": "Ohne ein Element gibt es nichts zu teilen",
     "error.share_item_unknown": "Ein gewähltes Element gehört nicht zu dieser Buchung",
     "error.share_duplicate": "Diese Buchung ist mit dieser Person bereits geteilt",
+    "error.edit_settled_share": (
+        "An dieser Buchung hängt ein ausgeglichener Anteil — es ist Geld "
+        "geflossen, und damit steht sie fest"
+    ),
+    "error.edit_amount_open_share": (
+        "Betrag und Währung stehen fest, solange ein Anteil daran hängt. "
+        "Teilung zurücknehmen, korrigieren, neu teilen"
+    ),
+    "error.edit_amount_line_items": (
+        "Betrag und Währung stehen fest, solange Elemente daran hängen — sonst "
+        "ginge die Summe der Elemente nicht mehr auf"
+    ),
+    "error.delete_subscription": (
+        "Eine Abo-Buchung käme beim nächsten Seitenaufruf wieder, weil offene "
+        "Fälligkeiten abgeleitet werden. Setze am Abo ein Enddatum"
+    ),
     "error.classifier_unavailable": (
         "Kein ANTHROPIC_API_KEY gesetzt — die Klassifizierung ist abgeschaltet."
     ),
@@ -548,6 +585,46 @@ MESSAGES: dict[str, str] = {
     "js.subs_blocked_attachment": "ein Beleg hängt daran",
     "js.share_needs_items": "Bitte mindestens ein Element auswählen.",
     "js.share_needs_id": "Bitte die Benutzer-ID der anderen Person eintragen.",
+    "js.edit_saved": "Gespeichert.",
+    "js.edit_failed": "Konnte nicht gespeichert werden",
+    "js.edit_nothing": "Nichts geändert.",
+    "js.edit_needs_merchant": "Händler und Zahlart dürfen nicht leer sein.",
+    # Warum ein Feld gesperrt ist. Steht am Feld und nicht in einer
+    # Fehlermeldung nach dem Klick: gesperrt und unerklärt sieht nach einem
+    # Fehler aus.
+    "js.edit_locked_settled": (
+        "Diese Buchung ist ausgeglichen geteilt — es ist Geld geflossen, "
+        "und damit steht sie fest."
+    ),
+    "js.edit_amount_locked_share": (
+        "Betrag und Währung stehen fest, solange ein Anteil daran hängt: der "
+        "Anteil ist als Zahl gespeichert und würde nicht mitwandern. Teilung "
+        "zurücknehmen, korrigieren, neu teilen."
+    ),
+    "js.edit_amount_locked_items": (
+        "Betrag und Währung stehen fest, solange Elemente daran hängen — "
+        "sonst ginge die Summe der Elemente nicht mehr auf."
+    ),
+    # Löschvorschau. Der erste Satz nennt immer den Betrag; was darunter steht,
+    # hängt daran und wird nur aufgezählt, wenn es das gibt.
+    "js.del_intro": "{amount} löschen. Das entfernt außerdem:",
+    "js.del_only_row": "{amount} löschen. Es hängt nichts weiter daran.",
+    "js.del_items.one": "1 Element",
+    "js.del_items.other": "{count} Elemente",
+    "js.del_shares": "den geteilten Posten bei {names} — dort verschwindet die Zeile",
+    "js.del_receipts.one": "1 Beleg kehrt als ungebucht nach /pruefen zurück",
+    "js.del_receipts.other": "{count} Belege kehren als ungebucht nach /pruefen zurück",
+    "js.del_receipts_purged.one": "davon 1 ohne Bild — das war schon weggeräumt",
+    "js.del_receipts_purged.other": "davon {count} ohne Bild — die waren schon weggeräumt",
+    "js.del_blocked_settled_share": (
+        "Nicht löschbar: ein Anteil ist ausgeglichen, es ist Geld geflossen."
+    ),
+    "js.del_blocked_subscription": (
+        "Nicht löschbar: das ist eine Abo-Buchung. Sie käme beim nächsten "
+        "Seitenaufruf wieder — setze stattdessen am Abo ein Enddatum."
+    ),
+    "js.del_preview_failed": "Vorschau konnte nicht geladen werden",
+    "js.del_failed": "Konnte nicht gelöscht werden",
     "js.transaction": "Buchung",
     "js.copied": "{label} kopiert.",
     "js.copy_failed": "{label} konnte nicht kopiert werden — bitte markieren.",

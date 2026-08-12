@@ -42,6 +42,15 @@ MESSAGES: dict[str, str] = {
     "common.group": "Product group",
     "common.payment_method": "Payment method",
     "common.source": "Source",
+    # Payment methods — the only database *values* that get translated. They
+    # come from a closed list in the form, not from a keyboard; see
+    # app/services/payment_methods.py. "girocard" is a product name and stays.
+    "payment.girocard": "girocard",
+    "payment.cash": "Cash",
+    "payment.credit_card": "Credit card",
+    "payment.paypal": "PayPal",
+    "payment.transfer": "Bank transfer",
+    "payment.direct_debit": "Direct debit",
     "common.qty": "Qty",
     "common.unit": "Unit",
     "common.total": "Total",
@@ -94,8 +103,18 @@ MESSAGES: dict[str, str] = {
     "transactions.shared_with": "Shared with {name}: {amount}",
     "transactions.empty": "Nothing here yet —",
     "transactions.empty_link": "add something now",
+    "transactions.edit": "edit",
     "items.count.one": "{count} item",
     "items.count.other": "{count} items",
+    # ------------------------------------------------------ Editing an entry
+    "edit.title": "Edit transaction",
+    "edit.submit": "Save",
+    "edit.amount_label": "Amount",
+    "edit.amount_hint": "No sign — expense or income is set next to it.",
+    "edit.delete_legend": "Delete transaction",
+    "edit.delete_start": "Delete …",
+    "edit.delete_confirm": "Delete for good",
+    "edit.delete_cancel": "Never mind",
     # ---------------------------------------------------------------- Review
     "review.title": "Review",
     "review.subtitle.one": (
@@ -473,6 +492,22 @@ MESSAGES: dict[str, str] = {
     "error.share_no_items": "Without an item there is nothing to share",
     "error.share_item_unknown": "A selected item does not belong to this transaction",
     "error.share_duplicate": "This transaction is already shared with this person",
+    "error.edit_settled_share": (
+        "This transaction has a settled share — real money changed hands, so "
+        "it stays as it is"
+    ),
+    "error.edit_amount_open_share": (
+        "Amount and currency are fixed while a share hangs on this "
+        "transaction. Revoke the share, correct it, share again"
+    ),
+    "error.edit_amount_line_items": (
+        "Amount and currency are fixed while items hang on this transaction — "
+        "otherwise the items would no longer add up"
+    ),
+    "error.delete_subscription": (
+        "A subscription booking would come back on the next page view, because "
+        "open due dates are derived. Set an end date on the subscription"
+    ),
     "error.classifier_unavailable": (
         "No ANTHROPIC_API_KEY set — classification is switched off."
     ),
@@ -531,6 +566,41 @@ MESSAGES: dict[str, str] = {
     "js.subs_blocked_attachment": "a receipt is attached",
     "js.share_needs_items": "Please select at least one item.",
     "js.share_needs_id": "Please enter the user ID of the other person.",
+    "js.edit_saved": "Saved.",
+    "js.edit_failed": "Could not be saved",
+    "js.edit_nothing": "Nothing changed.",
+    "js.edit_needs_merchant": "Merchant and payment method must not be empty.",
+    "js.edit_locked_settled": (
+        "This transaction has a settled share — real money changed hands, "
+        "so it stays as it is."
+    ),
+    "js.edit_amount_locked_share": (
+        "Amount and currency are fixed while a share hangs on this "
+        "transaction: the share is stored as a number and would not follow "
+        "along. Revoke the share, correct it, share again."
+    ),
+    "js.edit_amount_locked_items": (
+        "Amount and currency are fixed while items hang on this transaction — "
+        "otherwise the items would no longer add up."
+    ),
+    "js.del_intro": "Delete {amount}. That also removes:",
+    "js.del_only_row": "Delete {amount}. Nothing else hangs on it.",
+    "js.del_items.one": "1 item",
+    "js.del_items.other": "{count} items",
+    "js.del_shares": "the shared entry with {names} — the row there disappears",
+    "js.del_receipts.one": "1 receipt returns to /pruefen as unbooked",
+    "js.del_receipts.other": "{count} receipts return to /pruefen as unbooked",
+    "js.del_receipts_purged.one": "1 of them without an image — already cleared away",
+    "js.del_receipts_purged.other": "{count} of them without an image — already cleared away",
+    "js.del_blocked_settled_share": (
+        "Cannot be deleted: a share is settled, real money changed hands."
+    ),
+    "js.del_blocked_subscription": (
+        "Cannot be deleted: this is a subscription booking. It would come back "
+        "on the next page view — set an end date on the subscription instead."
+    ),
+    "js.del_preview_failed": "Preview could not be loaded",
+    "js.del_failed": "Could not be deleted",
     "js.transaction": "Transaction",
     "js.copied": "{label} copied.",
     "js.copy_failed": "{label} could not be copied — please select it by hand.",

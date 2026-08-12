@@ -17,10 +17,11 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.share import MODES
 from app.models.subscription import UNITS
+from app.services.payment_methods import canonical as canonical_payment
 
 
 class SubscriptionBase(BaseModel):
@@ -58,6 +59,18 @@ class SubscriptionBase(BaseModel):
 
     share_counterpart_public_id: str | None = Field(default=None, max_length=32)
     share_mode: str | None = Field(default=None, description=f"eines von {sorted(MODES)}")
+
+    @field_validator("payment_method")
+    @classmethod
+    def _payment(cls, v: str | None) -> str | None:
+        """Deutsche Beschriftung → Schlüssel. Siehe ``ExpenseCreate``.
+
+        Ein Abo trägt seine Zahlart in jede erzeugte Buchung
+        (``subscriptions.py:_build_transaction``), also muss sie hier dieselbe
+        Gestalt haben wie dort — sonst steht in der Liste je nach Herkunft der
+        Zeile einmal der Schlüssel und einmal die Beschriftung.
+        """
+        return canonical_payment(v)
 
     @model_validator(mode="after")
     def _check(self) -> "SubscriptionBase":

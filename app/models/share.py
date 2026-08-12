@@ -83,7 +83,10 @@ class ExpenseShare(TimestampMixin, Base):
     # Spiegelt ``transactions.user_id``. Redundant, aber die Saldenabfrage
     # läuft damit über einen Index statt über einen Join, und der Wert kann
     # nicht auseinanderlaufen: es gibt keinen Weg, den Besitzer einer Buchung
-    # nachträglich zu ändern (es gibt überhaupt kein PATCH auf Buchungen).
+    # nachträglich zu ändern. ``PATCH /api/expenses/{id}`` gibt es seit
+    # August 2026 — ``user_id`` steht aber bewusst **nicht** in
+    # ``ExpenseUpdate``, und genau deshalb bleibt diese Spiegelung sicher.
+    # Wer den Eigentümer änderbar macht, muss sie hier mitziehen.
     owner_id: Mapped[uuid.UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )

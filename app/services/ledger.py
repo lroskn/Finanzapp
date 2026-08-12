@@ -47,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.line_item import LineItem
 from app.models.share import ExpenseShare, ExpenseShareItem
 from app.models.transaction import Transaction
+from app.services import expenses as expense_service
 from app.services.shares import shareable_items
 
 # Herkunft einer Zeile in der Buchungsliste. Kein DB-Wert: ``source`` in der
@@ -246,6 +247,34 @@ class LedgerRow:
             return []
         return shareable_items(self.transaction)
 
+    # Was sich an dieser Zeile ändern lässt. Steht hier, damit die Seite es
+    # **serverseitig** rendern kann: die Sperren sind Aussagen über die Daten,
+    # und eine zweite Fassung davon in JS wäre genau der Driftfall, gegen den
+    # in dieser App schon das Wörterbuch und die Vorverarbeitung abgesichert
+    # sind. Die Begründungen stehen an den Funktionen in ``expenses``.
+    #
+    # Ein übernommener Anteil ist grundsätzlich unveränderlich: die Zeile ist
+    # eine Ableitung und existiert nirgends als Datensatz. Für sie gibt es
+    # nichts zu sperren, weil es nichts zu ändern gibt.
+
+    @property
+    def edit_block(self) -> str | None:
+        if not self.is_own:
+            return None
+        return expense_service.edit_block(self.transaction)
+
+    @property
+    def amount_block(self) -> str | None:
+        if not self.is_own:
+            return None
+        return expense_service.amount_block(self.transaction)
+
+    @property
+    def delete_block(self) -> str | None:
+        if not self.is_own:
+            return None
+        return expense_service.delete_block(self.transaction)
+
 
 def _own_row(transaction: Transaction, user_id: uuid.UUID) -> LedgerRow:
     outgoing = [s for s in transaction.shares if s.owner_id == user_id]
@@ -341,8 +370,6 @@ async def recent_rows(
     Spalten, aus denen dann doch wieder nachgeladen werden müsste. Die
     SQL-Fassung oben ist für die Auswertung da, wo nur summiert wird.
     """
-    from app.services import expenses as expense_service
-
     own = await expense_service.recent_expenses(session, user_id, limit=limit)
     rows = [_own_row(transaction, user_id) for transaction in own]
     # Beide Seiten holen ``limit`` Zeilen; nach dem Sortieren bleiben die

@@ -1,0 +1,400 @@
+{# Bearbeiten-Dialog. Wird von /buchungen eingebunden und über die
+   „bearbeiten"-Knöpfe der Liste geöffnet.
+
+   Vier Dinge, die hier bewusst so sind:
+
+   * **Die Sperren kommen vom Server**, als data-Attribute am auslösenden
+     Knopf. Warum ein Feld feststeht, entscheidet `app/services/expenses.py`;
+     dieser Dialog stellt es nur dar. Eine zweite Fassung der Regeln in JS wäre
+     genau der Driftfall, gegen den in dieser App schon das Wörterbuch und die
+     Vorverarbeitung abgesichert sind — und die eine Fassung, die zählt, sitzt
+     ohnehin am Endpunkt: was hier durchrutscht, fängt die 409 ab.
+   * **Ein gesperrtes Feld sagt, warum.** Grau und unerklärt sieht nach einem
+     Fehler aus, und dann sucht jemand den Fehler statt die Erklärung.
+   * **Das Löschen steckt im selben Fenster**, hinter einer Vorschau. Die
+     Bauart ist die vom rückwirkenden Kündigen eines Abos: erst die Auskunft,
+     was verschwindet, dann der Knopf. Ein `confirm()` mit „Sicher?" hätte
+     dieselbe Rückfrage gestellt und keine Antwort mitgeliefert.
+   * **Die Zahlart ist ein `<select>`, das Fremdes stehen lässt.** Sie war
+     einmal ein Textfeld mit `datalist`, und der Grund dafür war richtig: über
+     die API steht in der Spalte Freitext, und ein `select` schriebe ihn beim
+     ersten Speichern still um. Mit übersetzten Zahlarten geht das Textfeld
+     aber nicht mehr — es zeigte den rohen Schlüssel (`cash`), und wer ihn
+     überschreibt, tippt eine Beschriftung in eine Spalte, in der ein
+     Schlüssel stehen soll. Der Ausweg ist derselbe wie im Abo-Formular:
+     `setzeZahlart()` hängt einen unbekannten Wert als eigene Option vorn an,
+     roh und ausgewählt. Er bleibt damit sichtbar und übersteht das Speichern.
+#}
+<dialog id="bearbeiten" aria-label="{{ t('edit.title') }}">
+  <h2>{{ t('edit.title') }}</h2>
+  <p class="sub" data-el="context">—</p>
+
+  {# Steht nur da, wenn die ganze Buchung feststeht (ausgeglichener Anteil). #}
+  <p class="hint locked" data-el="locked" hidden></p>
+
+  <div class="row">
+    <label>
+      {{ t('common.date') }} <span class="hint">UTC</span>
+      {# UTC und nicht Ortszeit: die Zeile dahinter zeigt UTC, die Fußzeile
+         sagt es, und eine Umrechnung nur in diesem einen Feld wäre der
+         Sprung, den niemand bemerkt. /neu darf das anders halten — dort tippt
+         ein Mensch ein, wann etwas war, hier korrigiert er einen gespeicherten
+         Wert, den er gerade gesehen hat. #}
+      <input type="datetime-local" data-el="booked">
+    </label>
+    <label>
+      {{ t('common.merchant') }}
+      <input type="text" data-el="merchant">
+    </label>
+  </div>
+
+  <div class="row">
+    <label>
+      {{ t('common.payment_method') }}
+      <select data-el="payment">
+        {% include "_zahlarten.html" %}
+      </select>
+    </label>
+    <label>
+      {{ t('common.category') }}
+      <input type="text" data-el="category" list="kategorien-bearbeiten"
+             placeholder="{{ t('common.optional') }}">
+      {# Dasselbe Vokabular wie auf /neu und der Prüfseite: BASE_CATEGORIES
+         plus alles, was schon vergeben ist. Wer etwas Neues tippt, legt es
+         damit an — eine Kategorienverwaltung gibt es weiterhin nicht. #}
+      <datalist id="kategorien-bearbeiten">
+        {% for c in transaction_categories %}<option value="{{ c }}"></option>{% endfor %}
+      </datalist>
+    </label>
+  </div>
+
+  <fieldset data-el="amount-box">
+    <legend>{{ t('edit.amount_label') }}</legend>
+    <div class="seg" role="group" aria-label="{{ t('common.sign_group') }}">
+      <button type="button" data-sign="out" aria-pressed="true">{{ t('common.expense') }}</button>
+      <button type="button" data-sign="in" aria-pressed="false">{{ t('common.income') }}</button>
+    </div>
+    <label>
+      <input type="text" data-el="amount" inputmode="decimal"
+             placeholder="{{ t('example.amount') }}">
+      <span class="hint">{{ t('edit.amount_hint') }}</span>
+    </label>
+    <p class="hint locked" data-el="amount-locked" hidden></p>
+  </fieldset>
+
+  <label>
+    {{ t('common.note') }}
+    <textarea data-el="note" rows="2" placeholder="{{ t('common.optional') }}"></textarea>
+  </label>
+
+  <div class="row" style="margin-top:1rem">
+    <button type="button" data-act="save">{{ t('edit.submit') }}</button>
+    <button type="button" class="chip" data-act="cancel"
+            style="flex:0 0 auto; padding:.7rem 1rem">{{ t('common.cancel') }}</button>
+  </div>
+
+  <div data-el="msg" hidden></div>
+
+  <fieldset data-el="delete-box" class="danger">
+    <legend>{{ t('edit.delete_legend') }}</legend>
+    <button type="button" class="chip" data-act="delete">{{ t('edit.delete_start') }}</button>
+    <p class="hint locked" data-el="delete-locked" hidden></p>
+
+    {# Erscheint erst nach der Vorschau — der Endpunkt ändert dabei nichts. #}
+    <div data-el="delete-preview" hidden>
+      <p data-el="delete-intro"></p>
+      <ul data-el="delete-list"></ul>
+      <div class="row">
+        <button type="button" data-act="delete-confirm">{{ t('edit.delete_confirm') }}</button>
+        <button type="button" class="chip" data-act="delete-cancel"
+                style="flex:0 0 auto; padding:.7rem 1rem">{{ t('edit.delete_cancel') }}</button>
+      </div>
+    </div>
+  </fieldset>
+
+  <style>
+    #bearbeiten .hint.locked { color: var(--fg); background: var(--page);
+                               border-left: 3px solid var(--muted);
+                               padding: .5rem .6rem; margin: .4rem 0 0; }
+    #bearbeiten fieldset.danger { margin-top: 1.4rem; }
+    #bearbeiten [data-el="delete-list"] { margin: .3rem 0 .8rem 1.1rem;
+                                          font-size: .82rem; color: var(--muted); }
+    #bearbeiten [data-act="delete-confirm"] { background: var(--neg); }
+    #bearbeiten input:disabled, #bearbeiten textarea:disabled { opacity: .55; }
+  </style>
+</dialog>
+
+<script>
+(() => {
+  "use strict";
+  const A = window.App;
+  const T = window.I18N.t;
+  const dialog = document.getElementById("bearbeiten");
+  if (!dialog) return;
+
+  /* data-el statt id, aus demselben Grund wie im Einstellungen-Teilstück:
+     dieses Markup hängt neben zwei weiteren Dialogen auf derselben Seite, und
+     ein getElementById("msg") träfe irgendeins davon. */
+  const el = (name) => dialog.querySelector(`[data-el="${name}"]`);
+  const act = (name) => dialog.querySelector(`[data-act="${name}"]`);
+
+  let current = null;   // die Buchung, die gerade offensteht
+  let sign = -1;        // -1 = Ausgabe, +1 = Einnahme
+
+  /* ---------- Datum: UTC in beide Richtungen ---------------------------- */
+
+  /* Ein datetime-local-Feld kennt keine Zeitzone; es zeigt, was man
+     hineinschreibt. Wir schreiben die UTC-Bestandteile hinein und lesen sie
+     genauso wieder heraus — damit steht im Feld exakt die Zeit, die die
+     Buchungsliste anzeigt, und das Speichern verschiebt nichts. */
+  const pad = (n) => String(n).padStart(2, "0");
+
+  function toField(iso) {
+    const d = new Date(iso);
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}` +
+           `T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  }
+
+  function fromField(value) {
+    // Das "Z" macht aus der Eingabe wieder UTC. Ohne läse Date() sie als
+    // Ortszeit, und jede Korrektur schöbe den Zeitpunkt um den Offset.
+    return new Date(`${value}:00Z`).toISOString();
+  }
+
+  /* ---------- Sperren --------------------------------------------------- */
+
+  const LOCK_TEXT = {
+    settled_share: T("edit_locked_settled"),
+  };
+  const AMOUNT_LOCK_TEXT = {
+    settled_share: T("edit_locked_settled"),
+    open_share: T("edit_amount_locked_share"),
+    line_items: T("edit_amount_locked_items"),
+  };
+  const DELETE_LOCK_TEXT = {
+    settled_share: T("del_blocked_settled_share"),
+    subscription: T("del_blocked_subscription"),
+  };
+
+  function applyLocks() {
+    const fields = ["booked", "merchant", "payment", "category", "note"];
+    const frozen = Boolean(current.editBlock);
+
+    for (const name of fields) el(name).disabled = frozen;
+    act("save").disabled = frozen;
+    el("locked").textContent = LOCK_TEXT[current.editBlock] || "";
+    el("locked").hidden = !frozen;
+
+    // Betrag und Währung haben eigene Gründe — und wenn die ganze Buchung
+    // feststeht, gilt derselbe Text auch hier.
+    const amountBlock = current.amountBlock;
+    el("amount").disabled = Boolean(amountBlock);
+    for (const b of dialog.querySelectorAll("[data-sign]")) b.disabled = Boolean(amountBlock);
+    el("amount-locked").textContent = AMOUNT_LOCK_TEXT[amountBlock] || "";
+    el("amount-locked").hidden = !amountBlock;
+
+    const deleteBlock = current.deleteBlock;
+    act("delete").hidden = Boolean(deleteBlock);
+    el("delete-locked").textContent = DELETE_LOCK_TEXT[deleteBlock] || "";
+    el("delete-locked").hidden = !deleteBlock;
+  }
+
+  /* Die Zahlart ins <select>. Steht in der Buchung etwas, das die Liste nicht
+     kennt — über die API ist die Spalte Freitext, und vor Migration 0009 stand
+     dort die deutsche Beschriftung —, bekommt es eine eigene Option vorn dran.
+     Ohne die stünde das Feld leer da und das erste Speichern ersetzte den Wert
+     lautlos durch die erste Zeile der Liste. Dieselbe Bauart wie
+     `setzeAuswahl()` im Abo-Formular. */
+  function setzeZahlart(wert) {
+    const feld = el("payment");
+    for (const alt of feld.querySelectorAll("option[data-fremd]")) alt.remove();
+    feld.value = wert || "";
+    if (feld.value === wert) return;
+    const option = document.createElement("option");
+    option.value = wert;
+    option.textContent = wert || "—";
+    option.dataset.fremd = "1";
+    feld.prepend(option);
+    feld.value = wert;
+  }
+
+  function setSign(next) {
+    sign = next;
+    for (const b of dialog.querySelectorAll("[data-sign]")) {
+      b.setAttribute("aria-pressed", String((b.dataset.sign === "out") === (sign < 0)));
+    }
+  }
+
+  /* ---------- Öffnen ---------------------------------------------------- */
+
+  function open(button) {
+    const d = button.dataset;
+    /* Der Stand beim Öffnen. Er ist der Vergleichswert fürs Speichern: nur was
+       davon abweicht, geht überhaupt an den Endpunkt. */
+    current = {
+      id: d.edit,
+      amount: Number(d.amount),
+      currency: d.currency || "EUR",
+      booked: toField(d.booked),
+      merchant: d.merchant || "",
+      payment: d.payment || "",
+      category: d.category || "",
+      note: d.note || "",
+      editBlock: d.editBlock || "",
+      amountBlock: d.amountBlock || "",
+      deleteBlock: d.deleteBlock || "",
+    };
+
+    el("context").textContent =
+      `${current.merchant || T("transaction")} · ` +
+      `${A.formatCents(current.amount, current.currency)}`;
+    el("booked").value = current.booked;
+    el("merchant").value = current.merchant;
+    setzeZahlart(current.payment);
+    el("category").value = current.category;
+    el("note").value = current.note;
+    el("amount").value = A.centsToInput(current.amount);
+    setSign(current.amount < 0 ? -1 : 1);
+
+    el("msg").hidden = true;
+    el("delete-preview").hidden = true;
+    applyLocks();
+    dialog.showModal();
+    el("merchant").focus();
+  }
+
+  document.addEventListener("click", (event) => {
+    const trigger = event.target.closest("[data-edit]");
+    if (!trigger) return;
+    // Sonst öffnet der Klick zusätzlich das Elementfenster der Zeile.
+    event.stopPropagation();
+    event.preventDefault();
+    open(trigger);
+  });
+
+  dialog.querySelectorAll("[data-sign]").forEach((b) => {
+    b.addEventListener("click", () => setSign(b.dataset.sign === "out" ? -1 : 1));
+  });
+
+  act("cancel").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (ev) => { if (ev.target === dialog) dialog.close(); });
+
+  /* ---------- Speichern -------------------------------------------------- */
+
+  /* Nur geänderte Felder gehen mit: der Endpunkt liest `model_fields_set`, und
+     „nicht mitgeschickt" heißt dort unverändert. Das ist nicht bloß sparsam —
+     es hält den Betrag aus dem Request heraus, wenn niemand ihn angefasst hat,
+     und damit greift dessen Sperre gar nicht erst. */
+  function payload() {
+    const out = {};
+    const merchant = el("merchant").value.trim();
+    const payment = el("payment").value.trim();
+    if (!merchant || !payment) throw new Error(T("edit_needs_merchant"));
+
+    // Verglichen wird gegen den Stand beim Öffnen — beim Datum auf der Ebene
+    // des Feldes, weil die Sekunden dort ohnehin nicht sichtbar sind und ein
+    // Vergleich über den ISO-String sie sonst als Änderung meldete.
+    // Ein geleertes Datumsfeld heißt „nicht angefasst", nicht „kein Datum":
+    // booked_at ist NOT NULL, und `new Date("")` wäre hier eine RangeError
+    // statt einer Meldung.
+    const booked = el("booked").value;
+    if (booked && booked !== current.booked) out.booked_at = fromField(booked);
+    if (merchant !== current.merchant) out.merchant = merchant;
+    if (payment !== current.payment) out.payment_method = payment;
+
+    // Leer heißt hier ausdrücklich null: Kategorie und Notiz sollen sich
+    // löschen lassen, und der Endpunkt unterscheidet das von „weggelassen".
+    const category = el("category").value.trim();
+    if (category !== current.category) out.category = category || null;
+    const note = el("note").value.trim();
+    if (note !== current.note) out.note = note || null;
+
+    if (!el("amount").disabled) {
+      const cents = sign * A.eurosToCents(el("amount").value);
+      if (cents !== current.amount) out.amount_cents = cents;
+    }
+    return out;
+  }
+
+  act("save").addEventListener("click", async () => {
+    let body;
+    try {
+      body = payload();
+    } catch (err) {
+      A.show(el("msg"), err.message, false);
+      return;
+    }
+    if (Object.keys(body).length === 0) {
+      A.show(el("msg"), T("edit_nothing"), true);
+      return;
+    }
+
+    const res = await A.api(`/api/expenses/${current.id}`, { method: "PATCH", json: body });
+    if (!res.ok) {
+      A.show(el("msg"), await A.describeError(res), false);
+      return;
+    }
+    dialog.close();
+    location.reload();
+  });
+
+  /* ---------- Löschen ---------------------------------------------------- */
+
+  function renderPreview(plan) {
+    const amount = A.formatCents(plan.amount_cents, plan.currency);
+    const lines = [];
+
+    if (plan.item_count) lines.push(T("del_items", { count: plan.item_count }));
+    if (plan.share_labels.length) {
+      lines.push(T("del_shares", { names: plan.share_labels.join(", ") }));
+    }
+    if (plan.receipt_count) {
+      lines.push(T("del_receipts", { count: plan.receipt_count }));
+      const purged = plan.receipt_count - plan.receipt_images;
+      if (purged > 0) lines.push(T("del_receipts_purged", { count: purged }));
+    }
+
+    el("delete-intro").textContent =
+      lines.length ? T("del_intro", { amount }) : T("del_only_row", { amount });
+
+    el("delete-list").replaceChildren(...lines.map((text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      return li;
+    }));
+    el("delete-preview").hidden = false;
+  }
+
+  act("delete").addEventListener("click", async () => {
+    const res = await A.api(`/api/expenses/${current.id}/delete/preview`, { method: "POST" });
+    if (!res.ok) {
+      A.show(el("msg"), T("del_preview_failed"), false);
+      return;
+    }
+    const plan = await res.json();
+    // Der Server hat das letzte Wort: sperrt er, bleibt der Knopf weg — auch
+    // wenn die Seite beim Rendern noch etwas anderes wusste.
+    if (plan.blocked) {
+      el("delete-locked").textContent = DELETE_LOCK_TEXT[plan.blocked] || "";
+      el("delete-locked").hidden = false;
+      act("delete").hidden = true;
+      return;
+    }
+    renderPreview(plan);
+  });
+
+  act("delete-cancel").addEventListener("click", () => {
+    el("delete-preview").hidden = true;
+  });
+
+  act("delete-confirm").addEventListener("click", async () => {
+    const res = await A.api(`/api/expenses/${current.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      A.show(el("msg"), await A.describeError(res), false);
+      return;
+    }
+    dialog.close();
+    location.reload();
+  });
+})();
+</script>

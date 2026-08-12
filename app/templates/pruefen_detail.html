@@ -41,15 +41,12 @@
           </label>
           <label>
             {{ t('common.payment_method') }}
-            {# Werte, keine Beschriftung: sie landen in
-               transactions.payment_method und wären übersetzt zwei Werte für
-               dieselbe Karte. Siehe erfassen.html. #}
+            {# Kürzere Liste als auf /neu: ohne „Überweisung", zu der es
+               selten einen Bon gibt. Der Unterschied steht als
+               RECEIPT_PAYMENT_METHODS im Service, damit eine siebte Zahlart
+               nicht in der einen Liste landet und in dieser fehlt. #}
             <select id="payment_method" required>
-              <option value="girocard">girocard</option>
-              <option value="Bargeld">Bargeld</option>
-              <option value="Kreditkarte">Kreditkarte</option>
-              <option value="PayPal">PayPal</option>
-              <option value="Lastschrift">Lastschrift</option>
+              {% with zahlarten = ZAHLARTEN_BELEG %}{% include "_zahlarten.html" %}{% endwith %}
             </select>
           </label>
         </div>
@@ -495,7 +492,12 @@
 
     restoring = true;
     $("merchant").value = draft.merchant || "";
+    /* Ein Entwurf von vor Migration 0009 trägt noch „Bargeld" statt „cash".
+       Ein `select`, dem man einen unbekannten Wert zuweist, steht danach leer
+       da — deshalb der Rückfall auf die erste Zahlart statt einer stummen
+       Lücke im Formular. */
     $("payment_method").value = draft.payment_method || "girocard";
+    if (!$("payment_method").value) $("payment_method").value = "girocard";
     $("amount").value = draft.amount || "";
     $("booked_at").value = draft.booked_at || "";
     $("category").value = draft.category || "";

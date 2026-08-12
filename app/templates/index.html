@@ -47,7 +47,7 @@
               {# Die Zahlart gehört zur Buchung des anderen. Sie steht nicht in
                  dem, was ein Anteil aussagt (Händler, Betrag, Datum,
                  Kategorie), also steht sie hier auch nicht. #}
-              <td>{{ (row.transaction.payment_method or "—") if row.is_own else "—" }}</td>
+              <td>{{ (row.transaction.payment_method | zahlart) if row.is_own else "—" }}</td>
               <td>
                 {% if row.is_own %}
                   <span class="tag">{{ row.transaction.source }}</span>
@@ -80,6 +80,26 @@
                           data-amount="{{ row.gross_cents }}"
                           data-currency="{{ row.transaction.currency }}"
                           data-merchant="{{ row.transaction.merchant or '' }}">{{ t('transactions.share') }}</button>
+                  {# Der Knopf steht an **jeder** eigenen Zeile, auch an einer
+                     gesperrten: der Dialog sagt dann, warum ein Feld feststeht.
+                     Ein fehlender Knopf sagt gar nichts, und die häufigste
+                     Frage wäre „warum kann ich das hier nicht ändern".
+
+                     Die drei Sperren kommen fertig aus dem Ledger, also aus
+                     app/services/expenses.py. Serverseitig gerendert wie alles
+                     andere auf dieser Seite — die Regeln stehen an einer
+                     Stelle, nicht noch einmal in JS. #}
+                  <button type="button" class="chip" data-edit="{{ row.transaction.id }}"
+                          data-booked="{{ row.transaction.booked_at.isoformat() }}"
+                          data-amount="{{ row.transaction.amount_cents }}"
+                          data-currency="{{ row.transaction.currency }}"
+                          data-merchant="{{ row.transaction.merchant or '' }}"
+                          data-payment="{{ row.transaction.payment_method or '' }}"
+                          data-category="{{ row.transaction.category or '' }}"
+                          data-note="{{ row.transaction.note or '' }}"
+                          data-edit-block="{{ row.edit_block or '' }}"
+                          data-amount-block="{{ row.amount_block or '' }}"
+                          data-delete-block="{{ row.delete_block or '' }}">{{ t('transactions.edit') }}</button>
                 {% else %}
                   <a class="tag" href="/geteilt"
                      title="{{ t('transactions.shared_title') }}">
@@ -105,7 +125,7 @@
             {{ row.transaction.booked_at | zeitpunkt }} UTC ·
             {{ row.transaction.category or t('report.no_category') }} ·
             {% if row.is_own %}
-              {{ row.transaction.payment_method or "—" }} ·
+              {{ row.transaction.payment_method | zahlart }} ·
               <span class="tag">{{ row.transaction.source }}</span>
             {% else %}
               <span class="tag shared">
@@ -218,6 +238,7 @@
     </dialog>
 
     {% include "_teilen_dialog.html" %}
+    {% include "_bearbeiten_dialog.html" %}
   {% else %}
     <p class="empty">
       {{ t('transactions.empty') }} <a href="/neu">{{ t('transactions.empty_link') }}</a>.
